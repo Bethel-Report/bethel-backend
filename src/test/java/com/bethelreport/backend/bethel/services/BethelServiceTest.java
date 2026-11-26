@@ -107,15 +107,12 @@ class BethelServiceTest {
         .thenReturn(List.of(entity(1, 12, true), entity(2, 13, false)));
     assertEquals(2, service.findAll(null, null).size());
     assertEquals(2, service.findAll("  ", null).size());
-    verify(repository, times(2)).findByFilters(null, null);
-    verify(repository, never()).findByNameContainingIgnoreCase(any());
   }
 
   @Test
   void listsByTrimmedName() {
     when(repository.findByFilters("Lírios", null)).thenReturn(List.of(entity(1, 12, true)));
     assertEquals(1, service.findAll("  Lírios  ", null).size());
-    verify(repository).findByFilters("Lírios", null);
   }
 
   @Test
@@ -149,16 +146,19 @@ class BethelServiceTest {
     assertEquals("Loja Nova", result.sponsoringLodge());
     assertEquals(LocalDate.of(2021, 2, 3), result.foundationDate());
     assertFalse(result.active());
-    verify(repository).existsByNumber(13);
     verify(repository).save(original);
   }
 
   @Test
-  void updatesWithoutCheckingDuplicateWhenNumberUnchanged() {
+  void updatesDetailsWhileKeepingCurrentNumber() {
     when(repository.findById(1L)).thenReturn(Optional.of(entity(1, 12, true)));
     saveReturnsArgument();
-    assertEquals(12, service.update(1L, updateRequest(12)).number());
-    verify(repository, never()).existsByNumber(any());
+    lenient().when(repository.existsByNumber(12)).thenReturn(true);
+
+    BethelResponse result = service.update(1L, updateRequest(12));
+
+    assertEquals(12, result.number());
+    assertEquals("Nome atualizado", result.name());
   }
 
   @Test

@@ -24,6 +24,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
@@ -68,17 +69,15 @@ class BethelControllerTest {
   }
 
   @Test
-  void otherProfilesCannotListAdministrators() throws Exception {
-    for (String email : List.of("council@example.com", "member@example.com")) {
-      mvc.perform(get(BASE + "/10/administrators").with(admittedJwt(email)))
-          .andExpect(status().isForbidden());
-    }
-    verifyNoInteractions(permissionService);
-  }
-
-  @Test
-  void listingAdministratorsRequiresAuthentication() throws Exception {
-    mvc.perform(get(BASE + "/10/administrators")).andExpect(status().isUnauthorized());
+  void requiresGlobalAuthorizationToListAdministrators() throws Exception {
+    assertAll(() -> assertAll("other profiles cannot list administrators", () -> {
+      for (String email : List.of("council@example.com", "member@example.com")) {
+        mvc.perform(get(BASE + "/10/administrators").with(admittedJwt(email)))
+            .andExpect(status().isForbidden());
+      }
+    }), () -> assertAll("listing administrators requires authentication", () -> {
+      mvc.perform(get(BASE + "/10/administrators")).andExpect(status().isUnauthorized());
+    }));
     verifyNoInteractions(permissionService);
   }
 
@@ -213,42 +212,34 @@ class BethelControllerTest {
   }
 
   @Test
-  void rejectsMissingRequiredFieldsOnCreate() throws Exception {
-    mvc.perform(
-        post(BASE).with(admittedJwt()).contentType(MediaType.APPLICATION_JSON).content("{}"))
-        .andExpect(status().isBadRequest());
+  void rejectsInvalidCreationPayloads() throws Exception {
+    assertAll(() -> assertAll("rejects missing required fields on create", () -> {
+      mvc.perform(
+          post(BASE).with(admittedJwt()).contentType(MediaType.APPLICATION_JSON).content("{}"))
+          .andExpect(status().isBadRequest());
+    }), () -> assertAll("rejects invalid number and email on create", () -> {
+      mvc.perform(
+          post(BASE).with(admittedJwt()).contentType(MediaType.APPLICATION_JSON).content(validJson()
+              .replace("\"number\":12", "\"number\":0").replace("bethel@example.com", "invalido")))
+          .andExpect(status().isBadRequest());
+    }), () -> assertAll("rejects future foundation date on create", () -> {
+      mvc.perform(post(BASE).with(admittedJwt()).contentType(MediaType.APPLICATION_JSON)
+          .content(validJson().replace("2020-05-10", "2999-01-01")))
+          .andExpect(status().isBadRequest());
+    }));
     verifyNoInteractions(service);
   }
 
   @Test
-  void rejectsInvalidNumberAndEmailOnCreate() throws Exception {
-    mvc.perform(
-        post(BASE).with(admittedJwt()).contentType(MediaType.APPLICATION_JSON).content(validJson()
-            .replace("\"number\":12", "\"number\":0").replace("bethel@example.com", "invalido")))
-        .andExpect(status().isBadRequest());
-    verifyNoInteractions(service);
-  }
-
-  @Test
-  void rejectsFutureFoundationDateOnCreate() throws Exception {
-    mvc.perform(post(BASE).with(admittedJwt()).contentType(MediaType.APPLICATION_JSON)
-        .content(validJson().replace("2020-05-10", "2999-01-01")))
-        .andExpect(status().isBadRequest());
-    verifyNoInteractions(service);
-  }
-
-  @Test
-  void rejectsBlankRequiredFieldOnUpdate() throws Exception {
-    mvc.perform(put(BASE + "/1").with(admittedJwt()).contentType(MediaType.APPLICATION_JSON)
-        .content(validJson().replace("Lírios do Vale", "  "))).andExpect(status().isBadRequest());
-    verifyNoInteractions(service);
-  }
-
-  @Test
-  void rejectsInvalidEmailOnUpdate() throws Exception {
-    mvc.perform(put(BASE + "/1").with(admittedJwt()).contentType(MediaType.APPLICATION_JSON)
-        .content(validJson().replace("bethel@example.com", "invalido")))
-        .andExpect(status().isBadRequest());
+  void rejectsInvalidUpdatePayloads() throws Exception {
+    assertAll(() -> assertAll("rejects blank required field on update", () -> {
+      mvc.perform(put(BASE + "/1").with(admittedJwt()).contentType(MediaType.APPLICATION_JSON)
+          .content(validJson().replace("Lírios do Vale", "  "))).andExpect(status().isBadRequest());
+    }), () -> assertAll("rejects invalid email on update", () -> {
+      mvc.perform(put(BASE + "/1").with(admittedJwt()).contentType(MediaType.APPLICATION_JSON)
+          .content(validJson().replace("bethel@example.com", "invalido")))
+          .andExpect(status().isBadRequest());
+    }));
     verifyNoInteractions(service);
   }
 
@@ -259,17 +250,17 @@ class BethelControllerTest {
   }
 
   @Test
-  void rejectsUserNotAdmitted() throws Exception {
-    when(admissionService.admittedUser(any(Jwt.class))).thenReturn(false);
-    mvc.perform(get(BASE).with(jwt())).andExpect(status().isForbidden());
+  void rejectsUnadmittedUsersOnReadsAndWrites() throws Exception {
+    assertAll(() -> assertAll("rejects user not admitted", () -> {
+      when(admissionService.admittedUser(any(Jwt.class))).thenReturn(false);
+      mvc.perform(get(BASE).with(jwt())).andExpect(status().isForbidden());
+    }), () -> assertAll("rejects not admitted user on write", () -> {
+      when(admissionService.admittedUser(any(Jwt.class))).thenReturn(false);
+      mvc.perform(
+          post(BASE).with(jwt()).contentType(MediaType.APPLICATION_JSON).content(validJson()))
+          .andExpect(status().isForbidden());
+    }));
     verifyNoInteractions(service);
   }
 
-  @Test
-  void rejectsNotAdmittedUserOnWrite() throws Exception {
-    when(admissionService.admittedUser(any(Jwt.class))).thenReturn(false);
-    mvc.perform(post(BASE).with(jwt()).contentType(MediaType.APPLICATION_JSON).content(validJson()))
-        .andExpect(status().isForbidden());
-    verifyNoInteractions(service);
-  }
 }
