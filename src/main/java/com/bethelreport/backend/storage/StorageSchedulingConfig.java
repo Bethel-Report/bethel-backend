@@ -5,7 +5,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 @Configuration
-@ConditionalOnProperty(value = "storage.cleanup.enabled", matchIfMissing = true)
+@ConditionalOnProperty(name = "storage.cleanup.enabled", havingValue = "true", matchIfMissing = true)
 @EnableScheduling
 public class StorageSchedulingConfig {
 }
