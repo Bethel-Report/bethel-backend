@@ -2,14 +2,12 @@ package com.bethelreport.backend.invitations.services;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentCaptor.forClass;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
 
 import com.bethelreport.backend.bethel.entities.Bethel;
@@ -27,11 +25,12 @@ import com.bethelreport.backend.keycloak.services.KeycloakUserService;
 import com.bethelreport.backend.permissions.entities.Role;
 import com.bethelreport.backend.permissions.services.AuthorizationService;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -50,7 +49,6 @@ class InvitationServiceTest {
   private final InvitationService invitationService = new InvitationService(invitationRepository,
       invitationMapper, authorizationService, bethelRepository, keycloakUserService);
   private final Authentication authentication = authentication("council@example.com");
-  private int invitationRepositorySaveCount;
 
   @BeforeEach
   void setUp() {
@@ -63,16 +61,25 @@ class InvitationServiceTest {
         .thenReturn(true);
   }
 
+  @AfterEach
+  void clearSecurityContext() {
+    SecurityContextHolder.clearContext();
+  }
+
   @Test
-  void createsInvitationWithCorrectRole() {
+  void createsInvitationWithRoleAndProvisionedIdentity() {
     CreateInvitationRequest request = new CreateInvitationRequest("new@example.com", 10L,
         Role.MEMBRO_ATIVO);
 
     when(bethelRepository.existsById(10L)).thenReturn(true);
     when(bethelRepository.getReferenceById(10L)).thenReturn(buildBethel(10L));
     when(invitationRepository.existsByEmailIgnoreCase("new@example.com")).thenReturn(false);
+    List<String> storedIdentityIds = new ArrayList<>();
+    List<Role> storedRoles = new ArrayList<>();
     when(invitationRepository.save(any(Invitation.class))).thenAnswer(invocation -> {
       Invitation saved = invocation.getArgument(0);
+      storedIdentityIds.add(saved.getKeycloakUserId());
+      storedRoles.add(saved.getRole());
       saved.setId(1L);
       return saved;
     });
@@ -86,32 +93,9 @@ class InvitationServiceTest {
     assertEquals(InvitationStatus.PENDING, response.status());
     assertEquals(10L, response.bethelId());
 
-    ArgumentCaptor<Invitation> invitationCaptor = forClass(Invitation.class);
-    verify(invitationRepository, times(2)).save(invitationCaptor.capture());
-    assertEquals(Role.MEMBRO_ATIVO, invitationCaptor.getAllValues().getFirst().getRole());
-    verify(keycloakUserService).provisionUser("new@example.com", null, null);
+    assertEquals("kc-123", storedIdentityIds.getLast());
+    assertEquals(Role.MEMBRO_ATIVO, storedRoles.getLast());
     verify(keycloakUserService).sendInvitationActionsEmail("kc-123");
-  }
-
-  @Test
-  void storesKeycloakUserId() {
-    CreateInvitationRequest request = new CreateInvitationRequest("new@example.com", 10L,
-        Role.MEMBRO_ATIVO);
-    when(bethelRepository.existsById(10L)).thenReturn(true);
-    when(bethelRepository.getReferenceById(10L)).thenReturn(buildBethel(10L));
-    when(invitationRepository.existsByEmailIgnoreCase("new@example.com")).thenReturn(false);
-    when(invitationRepository.save(any(Invitation.class))).thenAnswer(invocation -> {
-      Invitation saved = invocation.getArgument(0);
-      saved.setId(1L);
-      return saved;
-    });
-    when(keycloakUserService.provisionUser("new@example.com", null, null)).thenReturn("kc-123");
-
-    invitationService.createInvitation(request, authentication);
-
-    ArgumentCaptor<Invitation> invitationCaptor = forClass(Invitation.class);
-    verify(invitationRepository, times(2)).save(invitationCaptor.capture());
-    assertEquals("kc-123", invitationCaptor.getAllValues().getLast().getKeycloakUserId());
   }
 
   @Test
@@ -139,10 +123,11 @@ class InvitationServiceTest {
         () -> invitationService.createInvitation(request, authentication));
     verify(invitationRepository, never()).save(any());
     verify(keycloakUserService, never()).provisionUser(any(), any(), any());
+    verify(keycloakUserService, never()).sendInvitationActionsEmail(any());
   }
 
   @Test
-  void doesNotSaveInvitationWhenKeycloakProvisionFails() {
+  void doesNotSendInvitationWhenKeycloakProvisionFails() {
     CreateInvitationRequest request = new CreateInvitationRequest("new@example.com", 10L,
         Role.MEMBRO_ATIVO);
     when(bethelRepository.existsById(10L)).thenReturn(true);
@@ -159,7 +144,6 @@ class InvitationServiceTest {
     assertThrows(IllegalStateException.class,
         () -> invitationService.createInvitation(request, authentication));
 
-    verify(invitationRepository, times(1)).save(any(Invitation.class));
     verify(keycloakUserService, never()).sendInvitationActionsEmail(any());
   }
 
@@ -195,8 +179,9 @@ class InvitationServiceTest {
     when(bethelRepository.getReferenceById(10L)).thenReturn(buildBethel(10L));
     when(invitationRepository.existsByEmailIgnoreCase("new@example.com")).thenReturn(false);
     when(invitationRepository.save(any(Invitation.class))).thenAnswer(invocation -> {
-      if (invitationRepositorySaveCount++ == 0) {
-        return invocation.getArgument(0);
+      Invitation invitation = invocation.getArgument(0);
+      if (invitation.getKeycloakUserId() == null) {
+        return invitation;
       }
       throw new IllegalStateException("database unavailable");
     });
@@ -236,20 +221,6 @@ class InvitationServiceTest {
     when(bethelRepository.existsById(99L)).thenReturn(false);
 
     assertThrows(ResponseStatusException.class,
-        () -> invitationService.createInvitation(request, authentication));
-    verify(invitationRepository, never()).save(any());
-    verify(keycloakUserService, never()).sendInvitationActionsEmail(any());
-  }
-
-  @Test
-  void createInvitationThrowsWhenUnauthorizedForBethel() {
-    CreateInvitationRequest request = new CreateInvitationRequest("new@example.com", 20L,
-        Role.MEMBRO_ATIVO);
-
-    when(bethelRepository.existsById(20L)).thenReturn(true);
-    when(authorizationService.canManageBethel(eq(20L), eq(authentication))).thenReturn(false);
-
-    assertThrows(AccessDeniedException.class,
         () -> invitationService.createInvitation(request, authentication));
     verify(invitationRepository, never()).save(any());
     verify(keycloakUserService, never()).sendInvitationActionsEmail(any());

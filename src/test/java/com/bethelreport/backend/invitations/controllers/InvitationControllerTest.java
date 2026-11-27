@@ -1,5 +1,6 @@
 package com.bethelreport.backend.invitations.controllers;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -111,45 +112,56 @@ class InvitationControllerTest {
   }
 
   @Test
-  void createInvitationWithDuplicateEmailReturnsConflict() throws Exception {
-    CreateInvitationRequest request = new CreateInvitationRequest("dup@example.com", 10L,
-        Role.MEMBRO_ATIVO);
+  void mapsInvitationCreationConflictsAndMissingResources() throws Exception {
+    assertAll(() -> assertAll("create invitation with duplicate email returns conflict", () -> {
+      CreateInvitationRequest request = new CreateInvitationRequest("dup@example.com", 10L,
+          Role.MEMBRO_ATIVO);
 
-    when(invitationService.createInvitation(any(CreateInvitationRequest.class),
-        any(Authentication.class))).thenThrow(new DuplicateEmailException("dup@example.com"));
+      when(invitationService.createInvitation(eq(request), any(Authentication.class)))
+          .thenThrow(new DuplicateEmailException("dup@example.com"));
 
-    mockMvc
-        .perform(post("/api/invitations").with(councilJwt()).contentType(MediaType.APPLICATION_JSON)
-            .content(objectMapper.writeValueAsString(request)))
-        .andExpect(status().isConflict()).andExpect(jsonPath("$.message").exists());
+      mockMvc
+          .perform(
+              post("/api/invitations").with(councilJwt()).contentType(MediaType.APPLICATION_JSON)
+                  .content(objectMapper.writeValueAsString(request)))
+          .andExpect(status().isConflict()).andExpect(jsonPath("$.message").exists());
+    }), () -> assertAll("create invitation for missing bethel returns not found", () -> {
+      CreateInvitationRequest request = new CreateInvitationRequest("new@example.com", 99L,
+          Role.MEMBRO_ATIVO);
+
+      when(invitationService.createInvitation(eq(request), any(Authentication.class)))
+          .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Bethel não encontrado."));
+
+      mockMvc
+          .perform(
+              post("/api/invitations").with(councilJwt()).contentType(MediaType.APPLICATION_JSON)
+                  .content(objectMapper.writeValueAsString(request)))
+          .andExpect(status().isNotFound());
+    }));
   }
 
   @Test
-  void createInvitationForAnotherBethelReturnsForbidden() throws Exception {
-    CreateInvitationRequest request = new CreateInvitationRequest("new@example.com", 20L,
-        Role.MEMBRO_ATIVO);
+  void rejectsCrossBethelCreationAndReads() throws Exception {
+    assertAll(() -> assertAll("create invitation for another bethel returns forbidden", () -> {
+      CreateInvitationRequest request = new CreateInvitationRequest("new@example.com", 20L,
+          Role.MEMBRO_ATIVO);
 
-    when(invitationService.createInvitation(any(CreateInvitationRequest.class),
-        any(Authentication.class)))
-        .thenThrow(new AccessDeniedException("Você não pode convidar para este Bethel."));
+      when(invitationService.createInvitation(any(CreateInvitationRequest.class),
+          any(Authentication.class)))
+          .thenThrow(new AccessDeniedException("Você não pode convidar para este Bethel."));
 
-    mockMvc.perform(post("/api/invitations").with(councilJwt())
-        .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(request)))
-        .andExpect(status().isForbidden());
-  }
+      mockMvc
+          .perform(
+              post("/api/invitations").with(councilJwt()).contentType(MediaType.APPLICATION_JSON)
+                  .content(objectMapper.writeValueAsString(request)))
+          .andExpect(status().isForbidden());
+    }), () -> assertAll("get invitation from another bethel returns forbidden", () -> {
+      when(invitationService.getInvitationById(eq(5L), any(Authentication.class)))
+          .thenThrow(new AccessDeniedException("Você não pode gerenciar este convite."));
 
-  @Test
-  void createInvitationForMissingBethelReturnsNotFound() throws Exception {
-    CreateInvitationRequest request = new CreateInvitationRequest("new@example.com", 99L,
-        Role.MEMBRO_ATIVO);
-
-    when(invitationService.createInvitation(any(CreateInvitationRequest.class),
-        any(Authentication.class)))
-        .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Bethel não encontrado."));
-
-    mockMvc.perform(post("/api/invitations").with(councilJwt())
-        .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(request)))
-        .andExpect(status().isNotFound());
+      mockMvc.perform(get("/api/invitations/5").with(councilJwt()))
+          .andExpect(status().isForbidden());
+    }));
   }
 
   @Test
@@ -178,20 +190,20 @@ class InvitationControllerTest {
   }
 
   @Test
-  void getInvitationByIdNotFoundReturnsNotFound() throws Exception {
-    when(invitationService.getInvitationById(eq(99L), any(Authentication.class)))
-        .thenThrow(new InvitationNotFoundException(99L));
+  void mapsMissingInvitationOnReadAndRevocation() throws Exception {
+    assertAll(() -> assertAll("get invitation by id not found returns not found", () -> {
+      when(invitationService.getInvitationById(eq(99L), any(Authentication.class)))
+          .thenThrow(new InvitationNotFoundException(99L));
 
-    mockMvc.perform(get("/api/invitations/99").with(councilJwt())).andExpect(status().isNotFound())
-        .andExpect(jsonPath("$.message").exists());
-  }
+      mockMvc.perform(get("/api/invitations/99").with(councilJwt()))
+          .andExpect(status().isNotFound()).andExpect(jsonPath("$.message").exists());
+    }), () -> assertAll("revoke invitation not found returns not found", () -> {
+      doThrow(new InvitationNotFoundException(99L)).when(invitationService)
+          .revokeInvitation(eq(99L), any(Authentication.class));
 
-  @Test
-  void getInvitationFromAnotherBethelReturnsForbidden() throws Exception {
-    when(invitationService.getInvitationById(eq(5L), any(Authentication.class)))
-        .thenThrow(new AccessDeniedException("Você não pode gerenciar este convite."));
-
-    mockMvc.perform(get("/api/invitations/5").with(councilJwt())).andExpect(status().isForbidden());
+      mockMvc.perform(delete("/api/invitations/99").with(councilJwt()))
+          .andExpect(status().isNotFound()).andExpect(jsonPath("$.message").exists());
+    }));
   }
 
   @Test
@@ -200,15 +212,6 @@ class InvitationControllerTest {
         .andExpect(status().isNoContent());
 
     verify(invitationService).revokeInvitation(eq(1L), any(Authentication.class));
-  }
-
-  @Test
-  void revokeInvitationNotFoundReturnsNotFound() throws Exception {
-    doThrow(new InvitationNotFoundException(99L)).when(invitationService).revokeInvitation(eq(99L),
-        any(Authentication.class));
-
-    mockMvc.perform(delete("/api/invitations/99").with(councilJwt()))
-        .andExpect(status().isNotFound()).andExpect(jsonPath("$.message").exists());
   }
 
   @Test
