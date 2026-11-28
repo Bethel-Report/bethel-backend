@@ -73,6 +73,7 @@ import tools.jackson.databind.ObjectMapper;
 @TestPropertySource(properties = {"storage.upload.allowed-extensions=pdf,png,mp4",
     "storage.upload.max-size=5MB"})
 class PublicationControllerTest {
+  private static final LocalDate ACTIVITY_DATE = LocalDate.of(2020, 1, 2);
   @Autowired
   private MockMvc mvc;
   @Autowired
@@ -122,7 +123,7 @@ class PublicationControllerTest {
     publication.setType(PublicationType.ACTIVITY);
     publication.setAudience(PublicationAudience.BETHELS);
     publication.setTargetBethelIds(Set.of(10L));
-    publication.setActivityDate(LocalDate.now().minusDays(1));
+    publication.setActivityDate(ACTIVITY_DATE);
     publication.setBethel(bethel);
     publication.setAuthor(user);
     publication.setCreatedAt(LocalDateTime.of(2026, 10, 1, 10, 0));
@@ -160,7 +161,7 @@ class PublicationControllerTest {
     body.put("title", " Activity ");
     body.put("content", "Description");
     body.put("type", "ACTIVITY");
-    body.put("activityDate", LocalDate.now().minusDays(1).toString());
+    body.put("activityDate", ACTIVITY_DATE.toString());
     body.put("bethelId", 10);
     body.put("audience", "BETHELS");
     body.put("targetBethelIds", List.of(10));
@@ -183,7 +184,7 @@ class PublicationControllerTest {
     mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
         .content(mapper.writeValueAsString(body))).andExpect(status().isCreated())
         .andExpect(jsonPath("$.authorId").value(7)).andExpect(jsonPath("$.title").value("Activity"))
-        .andExpect(jsonPath("$.activityDate").value(LocalDate.now().minusDays(1).toString()));
+        .andExpect(jsonPath("$.activityDate").value(ACTIVITY_DATE.toString()));
   }
 
   @Test
