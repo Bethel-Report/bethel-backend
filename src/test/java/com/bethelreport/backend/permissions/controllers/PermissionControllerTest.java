@@ -1,6 +1,8 @@
 package com.bethelreport.backend.permissions.controllers;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -19,11 +21,13 @@ import com.bethelreport.backend.permissions.entities.Role;
 import com.bethelreport.backend.permissions.repositories.PermissionRepository;
 import com.bethelreport.backend.users.services.AdmissionService;
 import com.bethelreport.backend.permissions.services.PermissionService;
+import jakarta.persistence.EntityNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -118,21 +122,23 @@ class PermissionControllerTest {
         .andExpect(status().isForbidden()).andExpect(jsonPath("$.error").value("Forbidden"));
   }
 
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.CsvSource({"missing,404", "inactive,400", "duplicate,409",
-      "constraint,409"})
-  void mapsInvalidAdministrativeLinksToHttpErrors(String scenario, int expected) throws Exception {
+  @Test
+  void mapsInvalidAdministrativeLinksToHttpErrors() {
     Permission grandCouncil = new Permission();
     grandCouncil.setRole(Role.GRANDE_CONSELHO);
     when(permissionRepository.findByUserEmail("gc@example.com"))
         .thenReturn(java.util.Optional.of(grandCouncil));
-    RuntimeException failure = switch (scenario) {
-      case "missing" -> new jakarta.persistence.EntityNotFoundException("Usuário não encontrado");
-      case "inactive" -> new IllegalArgumentException("Usuário inativo");
-      case "duplicate" -> new IllegalStateException("O usuário já possui um perfil associado");
-      default -> new org.springframework.dao.DataIntegrityViolationException("unique user_id");
-    };
-    when(permissionService.create(any())).thenThrow(failure);
+
+    assertAll("invalid administrative links",
+        () -> assertCreationFailure(new EntityNotFoundException("Usuário não encontrado"), 404),
+        () -> assertCreationFailure(new IllegalArgumentException("Usuário inativo"), 400),
+        () -> assertCreationFailure(
+            new IllegalStateException("O usuário já possui um perfil associado"), 409),
+        () -> assertCreationFailure(new DataIntegrityViolationException("unique user_id"), 409));
+  }
+
+  private void assertCreationFailure(RuntimeException failure, int expected) throws Exception {
+    doThrow(failure).when(permissionService).create(any());
     mockMvc
         .perform(post("/api/permissions").with(jwtFor("gc@example.com"))
             .contentType(MediaType.APPLICATION_JSON)

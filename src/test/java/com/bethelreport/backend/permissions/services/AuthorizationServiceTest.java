@@ -1,5 +1,7 @@
 package com.bethelreport.backend.permissions.services;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.lenient;
@@ -45,40 +47,31 @@ class AuthorizationServiceTest {
         .thenReturn(Optional.of(permission(Role.MEMBRO_ATIVO, COUNCIL_BETHEL_ID)));
     lenient().when(permissionRepository.findByUserEmail("gc@example.com"))
         .thenReturn(Optional.of(permission(Role.GRANDE_CONSELHO, null)));
-    lenient().when(permissionRepository.findByUserEmail("unassigned@example.com"))
-        .thenReturn(Optional.empty());
   }
 
   @Test
-  void councilCanAssignLocalMemberInOwnBethel() {
-    assertTrue(authorizationService.canAssignRole(council, Role.MEMBRO_ATIVO, COUNCIL_BETHEL_ID));
+  void requiresLocalCouncilToAssignOnlyMembersWithinItsBethel() {
+    assertAll("local role assignment",
+        () -> assertAssignment(council, Role.MEMBRO_ATIVO, 10L, true),
+        () -> assertAssignment(council, Role.MEMBRO_ATIVO, 20L, false),
+        () -> assertAssignment(council, Role.MEMBRO_ATIVO, null, false),
+        () -> assertAssignment(council, Role.GRANDE_CONSELHO, null, false),
+        () -> assertAssignment(council, Role.CONSELHO_DE_BETHEL, 10L, false),
+        () -> assertAssignment(member, Role.MEMBRO_ATIVO, 10L, false));
   }
 
   @Test
-  void councilCannotAssignRoleInAnotherBethel() {
-    assertFalse(authorizationService.canAssignRole(council, Role.MEMBRO_ATIVO, OTHER_BETHEL_ID));
+  void requiresGrandCouncilAssignmentsToMatchRoleScope() {
+    assertAll("global role assignment",
+        () -> assertAssignment(grandCouncil, Role.CONSELHO_DE_BETHEL, 10L, true),
+        () -> assertAssignment(grandCouncil, Role.CONSELHO_DE_BETHEL, null, false),
+        () -> assertAssignment(grandCouncil, Role.GRANDE_CONSELHO, null, true),
+        () -> assertAssignment(grandCouncil, Role.GRANDE_CONSELHO, 10L, false));
   }
 
-  @Test
-  void councilCannotAssignGrandCouncilRole() {
-    assertFalse(authorizationService.canAssignRole(council, Role.GRANDE_CONSELHO, null));
-  }
-
-  @Test
-  void grandCouncilCanAssignLocalRoleWithBethel() {
-    assertTrue(authorizationService.canAssignRole(grandCouncil, Role.CONSELHO_DE_BETHEL,
-        COUNCIL_BETHEL_ID));
-  }
-
-  @Test
-  void grandCouncilCanAssignGlobalRoleWithoutBethel() {
-    assertTrue(authorizationService.canAssignRole(grandCouncil, Role.GRANDE_CONSELHO, null));
-  }
-
-  @Test
-  void grandCouncilCannotAssignGlobalRoleWithBethel() {
-    assertFalse(
-        authorizationService.canAssignRole(grandCouncil, Role.GRANDE_CONSELHO, COUNCIL_BETHEL_ID));
+  private void assertAssignment(Authentication actor, Role role, Long bethelId, boolean allowed) {
+    assertEquals(allowed, authorizationService.canAssignRole(actor, role, bethelId),
+        () -> "%s assigning %s to Bethel %s".formatted(actor, role, bethelId));
   }
 
   @Test
@@ -109,7 +102,7 @@ class AuthorizationServiceTest {
     Permission inactivePermission = permission(Role.CONSELHO_DE_BETHEL, COUNCIL_BETHEL_ID);
     inactivePermission.setActive(false);
     Authentication inactiveUser = authentication("inactive@example.com");
-    lenient().when(permissionRepository.findByUserEmail("inactive@example.com"))
+    when(permissionRepository.findByUserEmail("inactive@example.com"))
         .thenReturn(Optional.of(inactivePermission));
 
     assertFalse(authorizationService.hasRole(inactiveUser, Role.CONSELHO_DE_BETHEL));

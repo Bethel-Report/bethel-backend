@@ -26,8 +26,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.mapstruct.factory.Mappers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -184,20 +182,21 @@ class AdministratorServiceTest {
     assertThrows(EntityNotFoundException.class, () -> service.findAdministratorsByBethelId(10L));
   }
 
-  @ParameterizedTest
-  @EnumSource(value = Role.class, names = "GRANDE_CONSELHO", mode = EnumSource.Mode.EXCLUDE)
-  void otherRolesCannotManageAdministrators(Role role) {
-    actor.setRole(role);
-    when(permissions.findById(2L)).thenReturn(Optional.of(existing));
-    assertThrows(AccessDeniedException.class, () -> service.create(request()));
-    assertThrows(AccessDeniedException.class,
-        () -> service.update(2L, new UpdatePermissionRequest(Role.MEMBRO_ATIVO, 10L)));
-    assertThrows(AccessDeniedException.class, () -> service.delete(2L));
-    assertThrows(AccessDeniedException.class, () -> service.activate(2L));
-    assertThrows(AccessDeniedException.class, () -> service.deactivate(2L));
-    assertThrows(AccessDeniedException.class, () -> service.findAdministratorsByBethelId(10L));
-    verify(permissions, never()).save(any());
-    verify(permissions, never()).delete(any(Permission.class));
+  @Test
+  void otherRolesCannotManageAdministrators() {
+    for (Role role : java.util.EnumSet.complementOf(java.util.EnumSet.of(Role.GRANDE_CONSELHO))) {
+      actor.setRole(role);
+      when(permissions.findById(2L)).thenReturn(Optional.of(existing));
+      assertThrows(AccessDeniedException.class, () -> service.create(request()));
+      assertThrows(AccessDeniedException.class,
+          () -> service.update(2L, new UpdatePermissionRequest(Role.MEMBRO_ATIVO, 10L)));
+      assertThrows(AccessDeniedException.class, () -> service.delete(2L));
+      assertThrows(AccessDeniedException.class, () -> service.activate(2L));
+      assertThrows(AccessDeniedException.class, () -> service.deactivate(2L));
+      assertThrows(AccessDeniedException.class, () -> service.findAdministratorsByBethelId(10L));
+      verify(permissions, never()).save(any());
+      verify(permissions, never()).delete(any(Permission.class));
+    }
   }
 
   @Test
