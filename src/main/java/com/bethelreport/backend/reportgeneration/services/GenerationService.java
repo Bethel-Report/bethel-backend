@@ -9,11 +9,12 @@ import com.bethelreport.backend.reportgeneration.entities.GenerationFormat;
 import com.bethelreport.backend.reportgeneration.entities.GenerationRequest;
 import com.bethelreport.backend.reportgeneration.entities.GenerationStatus;
 import com.bethelreport.backend.reportgeneration.mappers.GenerationMapper;
+import com.bethelreport.backend.reportgeneration.events.GenerationRequestCreatedEvent;
 import com.bethelreport.backend.reportgeneration.message.dtos.GenerationMessage;
-import com.bethelreport.backend.reportgeneration.message.publishers.GenerationPublisher;
 import com.bethelreport.backend.reportgeneration.repositories.GenerationRequestRepository;
 import com.bethelreport.backend.storage.MinioStorage;
 import com.bethelreport.backend.users.repositories.UserRepository;
+import org.springframework.context.ApplicationEventPublisher;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.validation.Valid;
 import java.time.LocalDateTime;
@@ -36,7 +37,7 @@ public class GenerationService {
   private final UserRepository users;
   private final AuthorizationService authorization;
   private final GenerationMapper mapper;
-  private final GenerationPublisher publisher;
+  private final ApplicationEventPublisher eventPublisher;
   private final MinioStorage storage;
 
   public record DownloadResult(byte[] content, GenerationFormat format) {
@@ -44,13 +45,13 @@ public class GenerationService {
 
   public GenerationService(GenerationRequestRepository repository, BethelRepository bethels,
       UserRepository users, AuthorizationService authorization, GenerationMapper mapper,
-      GenerationPublisher publisher, MinioStorage storage) {
+      ApplicationEventPublisher eventPublisher, MinioStorage storage) {
     this.repository = repository;
     this.bethels = bethels;
     this.users = users;
     this.authorization = authorization;
     this.mapper = mapper;
-    this.publisher = publisher;
+    this.eventPublisher = eventPublisher;
     this.storage = storage;
   }
 
@@ -81,8 +82,9 @@ public class GenerationService {
 
     GenerationRequest saved = repository.save(entity);
 
-    publisher.publish(new GenerationMessage(saved.getId(), bethelId, saved.getGenerationType(),
-        saved.getFormat(), saved.getPeriodStart(), saved.getPeriodEnd()));
+    eventPublisher.publishEvent(new GenerationRequestCreatedEvent(
+        new GenerationMessage(saved.getId(), bethelId, saved.getGenerationType(), saved.getFormat(),
+            saved.getPeriodStart(), saved.getPeriodEnd())));
 
     return mapper.toResponse(saved);
   }
