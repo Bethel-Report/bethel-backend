@@ -25,7 +25,6 @@ import com.bethelreport.backend.reportgeneration.entities.GenerationRequest;
 import com.bethelreport.backend.reportgeneration.entities.GenerationStatus;
 import com.bethelreport.backend.reportgeneration.entities.GenerationType;
 import com.bethelreport.backend.reportgeneration.mappers.GenerationMapperImpl;
-import com.bethelreport.backend.reportgeneration.message.publishers.GenerationPublisher;
 import com.bethelreport.backend.reportgeneration.repositories.GenerationRequestRepository;
 import com.bethelreport.backend.reportgeneration.services.GenerationService;
 import com.bethelreport.backend.security.config.SecurityConfig;
@@ -76,8 +75,6 @@ class GenerationControllerTest {
   private AdmissionService admission;
   @MockitoBean
   private JwtDecoder decoder;
-  @MockitoBean
-  private GenerationPublisher publisher;
   @MockitoBean
   private MinioStorage storage;
 
@@ -132,7 +129,7 @@ class GenerationControllerTest {
         .andExpect(jsonPath("$.status").value("PENDING"))
         .andExpect(jsonPath("$.periodStart").value("2026-01-01"))
         .andExpect(jsonPath("$.periodEnd").value("2026-06-30"));
-    verify(publisher).publish(any());
+    verify(repository).save(any());
   }
 
   @Test
