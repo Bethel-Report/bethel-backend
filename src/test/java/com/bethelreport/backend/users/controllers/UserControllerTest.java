@@ -1,5 +1,6 @@
 package com.bethelreport.backend.users.controllers;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.reset;
@@ -132,28 +133,49 @@ class UserControllerTest {
   }
 
   @Test
-  void createUserWithInvalidDataReturnsBadRequest() throws Exception {
-    CreateUserRequest invalid = new CreateUserRequest("", "", null, "", "", false, false, false,
-        false);
+  void rejectsInvalidUserWritePayloads() throws Exception {
+    assertAll(() -> assertAll("create user with invalid data returns bad request", () -> {
+      CreateUserRequest invalid = new CreateUserRequest("", "", null, "", "", false, false, false,
+          false);
 
-    mockMvc
-        .perform(post("/api/users").with(councilJwt()).contentType(MediaType.APPLICATION_JSON)
-            .content(objectMapper.writeValueAsString(invalid)))
-        .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors").exists());
+      mockMvc
+          .perform(post("/api/users").with(councilJwt()).contentType(MediaType.APPLICATION_JSON)
+              .content(objectMapper.writeValueAsString(invalid)))
+          .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors").exists());
+    }), () -> assertAll("update user with invalid data returns bad request", () -> {
+      UpdateUserRequest invalid = new UpdateUserRequest("", "", null, "", "", false, false, false,
+          false);
+
+      mockMvc
+          .perform(put("/api/users/1").with(councilJwt()).contentType(MediaType.APPLICATION_JSON)
+              .content(objectMapper.writeValueAsString(invalid)))
+          .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors").exists());
+    }));
   }
 
   @Test
-  void createUserWithDuplicateEmailReturnsConflict() throws Exception {
-    CreateUserRequest request = new CreateUserRequest("dup@example.com", "User",
-        LocalDate.of(1990, 1, 1), "City", "Address", false, false, false, false);
+  void mapsDuplicateEmailOnCreateAndUpdate() throws Exception {
+    assertAll(() -> assertAll("create user with duplicate email returns conflict", () -> {
+      CreateUserRequest request = new CreateUserRequest("dup@example.com", "User",
+          LocalDate.of(1990, 1, 1), "City", "Address", false, false, false, false);
 
-    when(userService.createUser(any(CreateUserRequest.class)))
-        .thenThrow(new DuplicateEmailException("dup@example.com"));
+      when(userService.createUser(any(CreateUserRequest.class)))
+          .thenThrow(new DuplicateEmailException("dup@example.com"));
 
-    mockMvc
-        .perform(post("/api/users").with(councilJwt()).contentType(MediaType.APPLICATION_JSON)
-            .content(objectMapper.writeValueAsString(request)))
-        .andExpect(status().isConflict()).andExpect(jsonPath("$.message").exists());
+      mockMvc
+          .perform(post("/api/users").with(councilJwt()).contentType(MediaType.APPLICATION_JSON)
+              .content(objectMapper.writeValueAsString(request)))
+          .andExpect(status().isConflict()).andExpect(jsonPath("$.message").exists());
+    }), () -> assertAll("update user with duplicate email returns conflict", () -> {
+      UpdateUserRequest request = new UpdateUserRequest("taken@example.com", "Name",
+          LocalDate.of(1990, 1, 1), "City", "Addr", false, false, false, false);
+
+      when(userService.updateUser(eq(1L), any(UpdateUserRequest.class), any(Authentication.class)))
+          .thenThrow(new DuplicateEmailException("taken@example.com"));
+
+      mockMvc.perform(put("/api/users/1").with(councilJwt()).contentType(MediaType.APPLICATION_JSON)
+          .content(objectMapper.writeValueAsString(request))).andExpect(status().isConflict());
+    }));
   }
 
   @Test
@@ -212,29 +234,6 @@ class UserControllerTest {
   }
 
   @Test
-  void updateUserWithInvalidDataReturnsBadRequest() throws Exception {
-    UpdateUserRequest invalid = new UpdateUserRequest("", "", null, "", "", false, false, false,
-        false);
-
-    mockMvc
-        .perform(put("/api/users/1").with(councilJwt()).contentType(MediaType.APPLICATION_JSON)
-            .content(objectMapper.writeValueAsString(invalid)))
-        .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors").exists());
-  }
-
-  @Test
-  void updateUserWithDuplicateEmailReturnsConflict() throws Exception {
-    UpdateUserRequest request = new UpdateUserRequest("taken@example.com", "Name",
-        LocalDate.of(1990, 1, 1), "City", "Addr", false, false, false, false);
-
-    when(userService.updateUser(eq(1L), any(UpdateUserRequest.class), any(Authentication.class)))
-        .thenThrow(new DuplicateEmailException("taken@example.com"));
-
-    mockMvc.perform(put("/api/users/1").with(councilJwt()).contentType(MediaType.APPLICATION_JSON)
-        .content(objectMapper.writeValueAsString(request))).andExpect(status().isConflict());
-  }
-
-  @Test
   void activateUserReturnsOk() throws Exception {
     when(userService.activateUser(eq(1L), any(Authentication.class)))
         .thenReturn(userResponse(1L, "a@example.com", true));
@@ -261,19 +260,18 @@ class UserControllerTest {
   }
 
   @Test
-  void unauthenticatedRequestReturnsUnauthorized() throws Exception {
-    mockMvc.perform(get("/api/users")).andExpect(status().isUnauthorized())
-        .andExpect(jsonPath("$.error").value("Unauthorized"))
-        .andExpect(jsonPath("$.message").value("Autenticação necessária."));
-  }
+  void rejectsInvalidOrMissingAuthenticationForListing() throws Exception {
+    assertAll(() -> assertAll("unauthenticated request returns unauthorized", () -> {
+      mockMvc.perform(get("/api/users")).andExpect(status().isUnauthorized())
+          .andExpect(jsonPath("$.error").value("Unauthorized"))
+          .andExpect(jsonPath("$.message").value("Autenticação necessária."));
+    }), () -> assertAll("invalid jwt returns unauthorized", () -> {
+      when(jwtDecoder.decode("invalid-token")).thenThrow(new BadJwtException("Token inválido"));
 
-  @Test
-  void invalidJwtReturnsUnauthorized() throws Exception {
-    when(jwtDecoder.decode("invalid-token")).thenThrow(new BadJwtException("Token inválido"));
-
-    mockMvc.perform(get("/api/users").header("Authorization", "Bearer invalid-token"))
-        .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.error").value("Unauthorized"))
-        .andExpect(jsonPath("$.message").value("Autenticação necessária."));
+      mockMvc.perform(get("/api/users").header("Authorization", "Bearer invalid-token"))
+          .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.error").value("Unauthorized"))
+          .andExpect(jsonPath("$.message").value("Autenticação necessária."));
+    }));
   }
 
   @Test
