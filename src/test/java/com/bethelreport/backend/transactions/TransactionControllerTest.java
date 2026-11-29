@@ -37,8 +37,6 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -148,23 +146,35 @@ class TransactionControllerTest {
             .by(org.springframework.data.domain.Sort.Direction.DESC, "transactionDate", "id"))));
   }
 
-  @ParameterizedTest
-  @ValueSource(strings = {"{}", "{\"type\":\"INVALID\"}",
-      "{\"type\":\"RECEITA\",\"amount\":1,\"transactionDate\":\"2026-02-30\",\"description\":\"x\"}"})
-  void rejectsMissingOrMalformedFields(String body) throws Exception {
-    mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON).content(body))
-        .andExpect(status().isBadRequest());
-    verifyNoInteractions(repository);
+  @Test
+  void acceptsMinimumAmountAndMaximumDescriptionLength() throws Exception {
+    String description = "a".repeat(2000);
+    String payload = BODY.replace("125.50", "0.01").replace(" Contribuição ", description);
+
+    mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON).content(payload))
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.amount").value(0.01))
+        .andExpect(jsonPath("$.description").value(description));
   }
 
-  @ParameterizedTest
-  @ValueSource(strings = {"0", "-1", "0.001", "1.001", "100000000000000000"})
-  void rejectsInvalidAmountsOnCreateAndUpdate(String amount) throws Exception {
-    for (MockHttpServletRequestBuilder request : List.of(post(URL), put(URL + "/1"))) {
-      mvc.perform(asCouncil(request).contentType(MediaType.APPLICATION_JSON)
-          .content(BODY.replace("125.50", amount))).andExpect(status().isBadRequest());
+  @Test
+  void rejectsMissingOrMalformedFields() throws Exception {
+    for (String body : List.of("{}", BODY.replace("RECEITA", "INVALID"),
+        BODY.replace("2026-11-01", "2026-02-30"))) {
+      mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON).content(body))
+          .andExpect(status().isBadRequest());
+      verifyNoInteractions(repository);
     }
-    verifyNoInteractions(repository);
+  }
+
+  @Test
+  void rejectsInvalidAmountPartitionsOnCreateAndUpdate() throws Exception {
+    for (String amount : List.of("0", "-1", "0.001", "1.001", "100000000000000000")) {
+      for (MockHttpServletRequestBuilder request : List.of(post(URL), put(URL + "/1"))) {
+        mvc.perform(asCouncil(request).contentType(MediaType.APPLICATION_JSON)
+            .content(BODY.replace("125.50", amount))).andExpect(status().isBadRequest());
+      }
+      verifyNoInteractions(repository);
+    }
   }
 
   @Test
@@ -176,12 +186,13 @@ class TransactionControllerTest {
     verifyNoInteractions(repository);
   }
 
-  @ParameterizedTest
-  @ValueSource(strings = {"startDate=2026-11-02&endDate=2026-11-01", "page=-1", "size=0",
-      "size=101", "type=INVALID", "startDate=bad-date"})
-  void rejectsInvalidFilters(String query) throws Exception {
-    mvc.perform(asCouncil(get(URL + "?" + query))).andExpect(status().isBadRequest());
-    verifyNoInteractions(repository);
+  @Test
+  void rejectsInvalidFilterPartitions() throws Exception {
+    for (String query : List.of("startDate=2026-11-02&endDate=2026-11-01", "page=-1", "size=0",
+        "size=101", "type=INVALID", "startDate=bad-date")) {
+      mvc.perform(asCouncil(get(URL + "?" + query))).andExpect(status().isBadRequest());
+      verifyNoInteractions(repository);
+    }
   }
 
   @Test
@@ -194,23 +205,25 @@ class TransactionControllerTest {
     verify(repository, never()).delete(any(FinancialTransaction.class));
   }
 
-  @ParameterizedTest
-  @ValueSource(strings = {"outsider", "member", "inactive", "missing"})
-  void deniesEveryOperationWithoutActiveAdministrativeLink(String actor) throws Exception {
-    Permission permission = new Permission();
-    permission.setActive(!"inactive".equals(actor));
-    permission.setRole("member".equals(actor) ? Role.MEMBRO_ATIVO : Role.CONSELHO_DE_BETHEL);
-    Bethel bethel = new Bethel();
-    bethel.setId("outsider".equals(actor) ? 20L : 10L);
-    permission.setBethel(bethel);
-    when(permissions.findByUserEmail("actor@test.com"))
-        .thenReturn("missing".equals(actor) ? Optional.empty() : Optional.of(permission));
-    for (MockHttpServletRequestBuilder request : List.of(get(URL), get(URL + "/1"), post(URL),
-        put(URL + "/1"), delete(URL + "/1"))) {
-      mvc.perform(request.with(jwt().jwt(token -> token.claim("email", "actor@test.com")))
-          .contentType(MediaType.APPLICATION_JSON).content(BODY)).andExpect(status().isForbidden());
+  @Test
+  void deniesEveryOperationWithoutActiveAdministrativeLink() throws Exception {
+    for (String actor : List.of("outsider", "member", "inactive", "missing")) {
+      Permission permission = new Permission();
+      permission.setActive(!"inactive".equals(actor));
+      permission.setRole("member".equals(actor) ? Role.MEMBRO_ATIVO : Role.CONSELHO_DE_BETHEL);
+      Bethel bethel = new Bethel();
+      bethel.setId("outsider".equals(actor) ? 20L : 10L);
+      permission.setBethel(bethel);
+      when(permissions.findByUserEmail("actor@test.com"))
+          .thenReturn("missing".equals(actor) ? Optional.empty() : Optional.of(permission));
+      for (MockHttpServletRequestBuilder request : List.of(get(URL), get(URL + "/1"), post(URL),
+          put(URL + "/1"), delete(URL + "/1"))) {
+        mvc.perform(request.with(jwt().jwt(token -> token.claim("email", "actor@test.com")))
+            .contentType(MediaType.APPLICATION_JSON).content(BODY))
+            .andExpect(status().isForbidden());
+      }
+      verifyNoInteractions(repository, bethels, users);
     }
-    verifyNoInteractions(repository, bethels, users);
   }
 
   @Test
