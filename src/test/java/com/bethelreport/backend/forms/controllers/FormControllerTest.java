@@ -1,5 +1,6 @@
 package com.bethelreport.backend.forms.controllers;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -128,22 +129,16 @@ class FormControllerTest {
   }
 
   @Test
-  void conselhoCannotAccessForms() throws Exception {
-    mvc.perform(get(BASE).with(admittedJwt("council@example.com")))
-        .andExpect(status().isForbidden());
-    verifyNoInteractions(formService);
-  }
-
-  @Test
-  void memberCannotAccessForms() throws Exception {
-    mvc.perform(get(BASE).with(admittedJwt("member@example.com")))
-        .andExpect(status().isForbidden());
-    verifyNoInteractions(formService);
-  }
-
-  @Test
-  void unauthenticatedCannotAccessForms() throws Exception {
-    mvc.perform(get(BASE)).andExpect(status().isUnauthorized());
+  void requiresGlobalAuthorizationToListForms() throws Exception {
+    assertAll(() -> assertAll("conselho cannot access forms", () -> {
+      mvc.perform(get(BASE).with(admittedJwt("council@example.com")))
+          .andExpect(status().isForbidden());
+    }), () -> assertAll("member cannot access forms", () -> {
+      mvc.perform(get(BASE).with(admittedJwt("member@example.com")))
+          .andExpect(status().isForbidden());
+    }), () -> assertAll("unauthenticated cannot access forms", () -> {
+      mvc.perform(get(BASE)).andExpect(status().isUnauthorized());
+    }));
     verifyNoInteractions(formService);
   }
 

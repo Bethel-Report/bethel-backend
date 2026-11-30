@@ -98,25 +98,16 @@ class FormServiceTest {
   }
 
   @Test
-  void rejectsUpdateOfPublishedForm() {
-    Form published = draftForm(1L);
-    published.setStatus(FormStatus.PUBLISHED);
-    when(repository.findById(1L)).thenReturn(Optional.of(published));
+  void rejectsUpdatingFormsThatAreNotDrafts() {
+    for (FormStatus status : List.of(FormStatus.PUBLISHED, FormStatus.CLOSED)) {
+      Form form = draftForm(1L);
+      form.setStatus(status);
+      when(repository.findById(1L)).thenReturn(Optional.of(form));
 
-    UpdateFormRequest request = new UpdateFormRequest("Novo Nome", null, 2026, null, null,
-        List.of(fieldRequest()));
-    assertThrows(IllegalStateException.class, () -> service.update(1L, request));
-  }
-
-  @Test
-  void rejectsUpdateOfClosedForm() {
-    Form closed = draftForm(1L);
-    closed.setStatus(FormStatus.CLOSED);
-    when(repository.findById(1L)).thenReturn(Optional.of(closed));
-
-    UpdateFormRequest request = new UpdateFormRequest("Novo Nome", null, 2026, null, null,
-        List.of(fieldRequest()));
-    assertThrows(IllegalStateException.class, () -> service.update(1L, request));
+      UpdateFormRequest request = new UpdateFormRequest("Novo Nome", null, 2026, null, null,
+          List.of(fieldRequest()));
+      assertThrows(IllegalStateException.class, () -> service.update(1L, request), status.name());
+    }
   }
 
   @Test
