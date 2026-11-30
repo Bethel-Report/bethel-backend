@@ -59,6 +59,9 @@ public class GenerationRequest {
   @Column(length = 1000)
   private String failureReason;
 
+  @Column(name = "storage_key", length = 512)
+  private String storageKey;
+
   @Column(nullable = false, updatable = false)
   private LocalDateTime createdAt;
 

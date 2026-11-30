@@ -3,6 +3,7 @@ package com.bethelreport.backend.reportgeneration.services;
 import com.bethelreport.backend.bethel.repositories.BethelRepository;
 import com.bethelreport.backend.permissions.services.AuthorizationService;
 import com.bethelreport.backend.reportgeneration.dtos.CreateGenerationRequest;
+import com.bethelreport.backend.reportgeneration.dtos.GenerationDownload;
 import com.bethelreport.backend.reportgeneration.dtos.GenerationPage;
 import com.bethelreport.backend.reportgeneration.dtos.GenerationResponse;
 import com.bethelreport.backend.reportgeneration.entities.GenerationFormat;
@@ -12,6 +13,7 @@ import com.bethelreport.backend.reportgeneration.entities.GenerationStatus;
 import com.bethelreport.backend.reportgeneration.mappers.GenerationMapper;
 import com.bethelreport.backend.reportgeneration.repositories.GenerationOutboxRepository;
 import com.bethelreport.backend.reportgeneration.repositories.GenerationRequestRepository;
+import com.bethelreport.backend.storage.MinioStorage;
 import com.bethelreport.backend.users.entities.User;
 import com.bethelreport.backend.users.repositories.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
@@ -37,16 +39,18 @@ public class GenerationService {
   private final AuthorizationService authorization;
   private final GenerationMapper mapper;
   private final GenerationOutboxRepository outboxRepository;
+  private final MinioStorage storage;
 
   public GenerationService(GenerationRequestRepository repository, BethelRepository bethels,
       UserRepository users, AuthorizationService authorization, GenerationMapper mapper,
-      GenerationOutboxRepository outboxRepository) {
+      GenerationOutboxRepository outboxRepository, MinioStorage storage) {
     this.repository = repository;
     this.bethels = bethels;
     this.users = users;
     this.authorization = authorization;
     this.mapper = mapper;
     this.outboxRepository = outboxRepository;
+    this.storage = storage;
   }
 
   @Transactional
@@ -111,16 +115,37 @@ public class GenerationService {
 
   @Transactional
   public void updateStatus(Long id, GenerationStatus status, String failureReason) {
+    updateStatus(id, status, null, failureReason);
+  }
+
+  @Transactional
+  public void updateStatus(Long id, GenerationStatus status, String storageKey,
+      String failureReason) {
     GenerationRequest entity = repository.findById(id)
         .orElseThrow(() -> new EntityNotFoundException("Solicitação de geração não encontrada."));
     if (isDuplicateOrStaleStatus(entity.getStatus(), status)) {
       return;
     }
     validateStatusTransition(entity.getStatus(), status);
+    if (status == GenerationStatus.COMPLETED && (storageKey == null || storageKey.isBlank())) {
+      throw new IllegalArgumentException("Chave do arquivo obrigatória para conclusão.");
+    }
     entity.setStatus(status);
+    if (status == GenerationStatus.COMPLETED) {
+      entity.setStorageKey(storageKey);
+    }
     entity.setFailureReason(failureReason);
     entity.setUpdatedAt(LocalDateTime.now());
     repository.save(entity);
+  }
+
+  public GenerationDownload download(Long bethelId, Long id, Authentication authentication) {
+    requireAccess(bethelId, authentication);
+    GenerationRequest entity = find(bethelId, id);
+    if (entity.getStatus() != GenerationStatus.COMPLETED || entity.getStorageKey() == null) {
+      throw new EntityNotFoundException("Relatório concluído não encontrado.");
+    }
+    return new GenerationDownload(storage.download(entity.getStorageKey()), entity.getFormat());
   }
 
   private boolean isDuplicateOrStaleStatus(GenerationStatus current, GenerationStatus incoming) {
