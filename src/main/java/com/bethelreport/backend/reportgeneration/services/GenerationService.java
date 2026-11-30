@@ -6,18 +6,17 @@ import com.bethelreport.backend.reportgeneration.dtos.CreateGenerationRequest;
 import com.bethelreport.backend.reportgeneration.dtos.GenerationPage;
 import com.bethelreport.backend.reportgeneration.dtos.GenerationResponse;
 import com.bethelreport.backend.reportgeneration.entities.GenerationFormat;
+import com.bethelreport.backend.reportgeneration.entities.GenerationOutbox;
 import com.bethelreport.backend.reportgeneration.entities.GenerationRequest;
 import com.bethelreport.backend.reportgeneration.entities.GenerationStatus;
-import com.bethelreport.backend.reportgeneration.events.GenerationRequestCreatedEvent;
 import com.bethelreport.backend.reportgeneration.mappers.GenerationMapper;
-import com.bethelreport.backend.reportgeneration.message.dtos.GenerationMessage;
+import com.bethelreport.backend.reportgeneration.repositories.GenerationOutboxRepository;
 import com.bethelreport.backend.reportgeneration.repositories.GenerationRequestRepository;
 import com.bethelreport.backend.storage.MinioStorage;
 import com.bethelreport.backend.users.repositories.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.validation.Valid;
 import java.time.LocalDateTime;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.access.AccessDeniedException;
@@ -37,7 +36,7 @@ public class GenerationService {
   private final UserRepository users;
   private final AuthorizationService authorization;
   private final GenerationMapper mapper;
-  private final ApplicationEventPublisher eventPublisher;
+  private final GenerationOutboxRepository outboxRepository;
   private final MinioStorage storage;
 
   public record DownloadResult(byte[] content, GenerationFormat format) {
@@ -45,13 +44,13 @@ public class GenerationService {
 
   public GenerationService(GenerationRequestRepository repository, BethelRepository bethels,
       UserRepository users, AuthorizationService authorization, GenerationMapper mapper,
-      ApplicationEventPublisher eventPublisher, MinioStorage storage) {
+      GenerationOutboxRepository outboxRepository, MinioStorage storage) {
     this.repository = repository;
     this.bethels = bethels;
     this.users = users;
     this.authorization = authorization;
     this.mapper = mapper;
-    this.eventPublisher = eventPublisher;
+    this.outboxRepository = outboxRepository;
     this.storage = storage;
   }
 
@@ -82,9 +81,18 @@ public class GenerationService {
 
     GenerationRequest saved = repository.save(entity);
 
-    eventPublisher.publishEvent(new GenerationRequestCreatedEvent(
-        new GenerationMessage(saved.getId(), bethelId, saved.getGenerationType(), saved.getFormat(),
-            saved.getPeriodStart(), saved.getPeriodEnd())));
+    GenerationOutbox outbox = new GenerationOutbox();
+    outbox.setGenerationRequestId(saved.getId());
+    outbox.setBethelId(bethelId);
+    outbox.setGenerationType(saved.getGenerationType());
+    outbox.setFormat(saved.getFormat());
+    outbox.setPeriodStart(saved.getPeriodStart());
+    outbox.setPeriodEnd(saved.getPeriodEnd());
+    outbox.setCreatedAt(LocalDateTime.now());
+    outbox.setNextAttemptAt(LocalDateTime.now());
+    outbox.setAttempts(0);
+    outbox.setPublished(false);
+    outboxRepository.save(outbox);
 
     return mapper.toResponse(saved);
   }
@@ -118,11 +126,41 @@ public class GenerationService {
       String failureReason) {
     GenerationRequest entity = repository.findById(id)
         .orElseThrow(() -> new EntityNotFoundException("Solicitação de geração não encontrada."));
+    if (isDuplicateOrStaleStatus(entity.getStatus(), status)) {
+      return;
+    }
+    validateStatusTransition(entity.getStatus(), status);
+    validateStatusPayload(status, storageKey);
     entity.setStatus(status);
     entity.setStorageKey(storageKey);
     entity.setFailureReason(failureReason);
     entity.setUpdatedAt(LocalDateTime.now());
     repository.save(entity);
+  }
+
+  private boolean isDuplicateOrStaleStatus(GenerationStatus current, GenerationStatus incoming) {
+    return current == incoming
+        || ((current == GenerationStatus.COMPLETED || current == GenerationStatus.FAILED)
+            && incoming == GenerationStatus.PROCESSING);
+  }
+
+  private void validateStatusTransition(GenerationStatus current, GenerationStatus incoming) {
+    boolean valid = switch (current) {
+      case PENDING -> incoming == GenerationStatus.PROCESSING;
+      case PROCESSING ->
+        incoming == GenerationStatus.COMPLETED || incoming == GenerationStatus.FAILED;
+      case COMPLETED, FAILED -> false;
+    };
+    if (!valid) {
+      throw new IllegalStateException(
+          "Transição de status inválida: " + current + " -> " + incoming);
+    }
+  }
+
+  private void validateStatusPayload(GenerationStatus status, String storageKey) {
+    if (status == GenerationStatus.COMPLETED && (storageKey == null || storageKey.isBlank())) {
+      throw new IllegalArgumentException("storageKey obrigatório para conclusão.");
+    }
   }
 
   private GenerationRequest find(Long bethelId, Long id) {

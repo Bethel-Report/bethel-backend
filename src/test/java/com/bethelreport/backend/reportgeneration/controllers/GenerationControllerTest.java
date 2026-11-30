@@ -22,10 +22,12 @@ import com.bethelreport.backend.permissions.repositories.PermissionRepository;
 import com.bethelreport.backend.permissions.services.AuthorizationService;
 import com.bethelreport.backend.reportgeneration.entities.GenerationFormat;
 import com.bethelreport.backend.reportgeneration.entities.GenerationRequest;
+import com.bethelreport.backend.reportgeneration.entities.GenerationOutbox;
 import com.bethelreport.backend.reportgeneration.entities.GenerationStatus;
 import com.bethelreport.backend.reportgeneration.entities.GenerationType;
 import com.bethelreport.backend.reportgeneration.mappers.GenerationMapperImpl;
 import com.bethelreport.backend.reportgeneration.repositories.GenerationRequestRepository;
+import com.bethelreport.backend.reportgeneration.repositories.GenerationOutboxRepository;
 import com.bethelreport.backend.reportgeneration.services.GenerationService;
 import com.bethelreport.backend.security.config.SecurityConfig;
 import com.bethelreport.backend.storage.MinioStorage;
@@ -65,6 +67,8 @@ class GenerationControllerTest {
   private MockMvc mvc;
   @MockitoBean
   private GenerationRequestRepository repository;
+  @MockitoBean
+  private GenerationOutboxRepository outboxRepository;
   @MockitoBean
   private BethelRepository bethels;
   @MockitoBean
@@ -130,6 +134,7 @@ class GenerationControllerTest {
         .andExpect(jsonPath("$.periodStart").value("2026-01-01"))
         .andExpect(jsonPath("$.periodEnd").value("2026-06-30"));
     verify(repository).save(any());
+    verify(outboxRepository).save(any(GenerationOutbox.class));
   }
 
   @Test
