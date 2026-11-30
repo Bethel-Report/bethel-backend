@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 
 import com.bethelreport.backend.bethel.entities.Bethel;
 import com.bethelreport.backend.bethel.repositories.BethelRepository;
@@ -28,6 +29,7 @@ import com.bethelreport.backend.reportgeneration.repositories.GenerationRequestR
 import com.bethelreport.backend.reportgeneration.repositories.GenerationOutboxRepository;
 import com.bethelreport.backend.reportgeneration.services.GenerationService;
 import com.bethelreport.backend.security.config.SecurityConfig;
+import com.bethelreport.backend.storage.MinioStorage;
 import com.bethelreport.backend.users.entities.User;
 import com.bethelreport.backend.users.repositories.UserRepository;
 import com.bethelreport.backend.users.services.AdmissionService;
@@ -77,6 +79,8 @@ class GenerationControllerTest {
   private AdmissionService admission;
   @MockitoBean
   private JwtDecoder decoder;
+  @MockitoBean
+  private MinioStorage storage;
 
   private GenerationRequest entity;
 
@@ -141,6 +145,16 @@ class GenerationControllerTest {
   void getsGenerationStatus() throws Exception {
     mvc.perform(asCouncil(get(URL + "/1"))).andExpect(status().isOk())
         .andExpect(jsonPath("$.id").value(1)).andExpect(jsonPath("$.status").value("PENDING"));
+  }
+
+  @Test
+  void downloadsCompletedReportFromMinio() throws Exception {
+    entity.setStatus(GenerationStatus.COMPLETED);
+    entity.setStorageKey("reports/10/1/relatorio-1.pdf");
+    when(storage.download("reports/10/1/relatorio-1.pdf")).thenReturn(new byte[]{1, 2, 3});
+
+    mvc.perform(asCouncil(get(URL + "/1/download"))).andExpect(status().isOk())
+        .andExpect(content().bytes(new byte[]{1, 2, 3}));
   }
 
   @Test

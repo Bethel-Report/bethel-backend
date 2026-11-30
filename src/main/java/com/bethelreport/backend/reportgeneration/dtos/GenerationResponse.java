@@ -8,5 +8,5 @@ import java.time.LocalDateTime;
 
 public record GenerationResponse(Long id, Long bethelId, Long requesterId, GenerationType type,
     GenerationFormat format, GenerationStatus status, LocalDate periodStart, LocalDate periodEnd,
-    String failureReason, LocalDateTime createdAt, LocalDateTime updatedAt) {
+    String failureReason, String storageKey, LocalDateTime createdAt, LocalDateTime updatedAt) {
 }
