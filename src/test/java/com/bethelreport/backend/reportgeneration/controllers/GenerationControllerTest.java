@@ -9,8 +9,6 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -30,7 +28,6 @@ import com.bethelreport.backend.reportgeneration.repositories.GenerationRequestR
 import com.bethelreport.backend.reportgeneration.repositories.GenerationOutboxRepository;
 import com.bethelreport.backend.reportgeneration.services.GenerationService;
 import com.bethelreport.backend.security.config.SecurityConfig;
-import com.bethelreport.backend.storage.MinioStorage;
 import com.bethelreport.backend.users.entities.User;
 import com.bethelreport.backend.users.repositories.UserRepository;
 import com.bethelreport.backend.users.services.AdmissionService;
@@ -52,6 +49,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.mockito.ArgumentCaptor;
 
 @WebMvcTest(GenerationController.class)
 @Import({SecurityConfig.class, AuthorizationService.class, GenerationService.class,
@@ -79,8 +77,6 @@ class GenerationControllerTest {
   private AdmissionService admission;
   @MockitoBean
   private JwtDecoder decoder;
-  @MockitoBean
-  private MinioStorage storage;
 
   private GenerationRequest entity;
 
@@ -91,6 +87,7 @@ class GenerationControllerTest {
     bethel.setId(10L);
     User user = new User();
     user.setId(7L);
+    user.setEmail("council@test.com");
     Permission permission = new Permission();
     permission.setActive(true);
     permission.setRole(Role.CONSELHO_DE_BETHEL);
@@ -134,7 +131,10 @@ class GenerationControllerTest {
         .andExpect(jsonPath("$.periodStart").value("2026-01-01"))
         .andExpect(jsonPath("$.periodEnd").value("2026-06-30"));
     verify(repository).save(any());
-    verify(outboxRepository).save(any(GenerationOutbox.class));
+    ArgumentCaptor<GenerationOutbox> outbox = ArgumentCaptor.forClass(GenerationOutbox.class);
+    verify(outboxRepository).save(outbox.capture());
+    org.assertj.core.api.Assertions.assertThat(outbox.getValue().getRecipientEmail())
+        .isEqualTo("council@test.com");
   }
 
   @Test
@@ -144,40 +144,17 @@ class GenerationControllerTest {
   }
 
   @Test
+  void downloadEndpointIsRemoved() throws Exception {
+    mvc.perform(asCouncil(get(URL + "/1/download"))).andExpect(status().isNotFound());
+  }
+
+  @Test
   void listsGenerationsWithPagination() throws Exception {
     when(repository.findByBethelId(eq(10L), any(Pageable.class)))
         .thenReturn(new PageImpl<>(List.of(entity)));
     mvc.perform(asCouncil(get(URL))).andExpect(status().isOk())
         .andExpect(jsonPath("$.content[0].id").value(1))
         .andExpect(jsonPath("$.totalElements").value(1));
-  }
-
-  @Test
-  void downloadsCompletedGeneration() throws Exception {
-    entity.setStatus(GenerationStatus.COMPLETED);
-    entity.setStorageKey("reports/10/1.pdf");
-    when(storage.download("reports/10/1.pdf")).thenReturn("pdf-content".getBytes());
-    mvc.perform(asCouncil(get(URL + "/1/download"))).andExpect(status().isOk())
-        .andExpect(header().string("Content-Disposition", "attachment; filename=\"report-1.pdf\""))
-        .andExpect(content().contentType(MediaType.APPLICATION_PDF));
-  }
-
-  @Test
-  void downloadsCompletedXlsxGeneration() throws Exception {
-    entity.setStatus(GenerationStatus.COMPLETED);
-    entity.setFormat(GenerationFormat.XLSX);
-    entity.setStorageKey("reports/10/1.xlsx");
-    when(storage.download("reports/10/1.xlsx")).thenReturn("xlsx-content".getBytes());
-    mvc.perform(asCouncil(get(URL + "/1/download"))).andExpect(status().isOk())
-        .andExpect(header().string("Content-Disposition", "attachment; filename=\"report-1.xlsx\""))
-        .andExpect(content()
-            .contentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
-  }
-
-  @Test
-  void rejectsDownloadOfPendingGeneration() throws Exception {
-    mvc.perform(asCouncil(get(URL + "/1/download"))).andExpect(status().isConflict());
-    verifyNoInteractions(storage);
   }
 
   @Test

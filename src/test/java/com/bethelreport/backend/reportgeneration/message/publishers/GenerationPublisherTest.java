@@ -23,7 +23,8 @@ class GenerationPublisherTest {
   @Test
   void publishesGenerationMessageAndWaitsForBrokerConfirm() {
     GenerationMessage message = new GenerationMessage(1L, 10L, GenerationType.FINANCEIRO,
-        GenerationFormat.PDF, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 6, 30));
+        GenerationFormat.PDF, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 6, 30),
+        "council@example.com");
     doAnswer(invocation -> {
       CorrelationData correlation = invocation.getArgument(3);
       correlation.getFuture().complete(new CorrelationData.Confirm(true, ""));
