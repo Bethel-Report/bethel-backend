@@ -42,6 +42,7 @@ public class GenerationOutboxRelay {
 
   private GenerationMessage toMessage(GenerationOutbox row) {
     return new GenerationMessage(row.getGenerationRequestId(), row.getBethelId(),
-        row.getGenerationType(), row.getFormat(), row.getPeriodStart(), row.getPeriodEnd());
+        row.getGenerationType(), row.getFormat(), row.getPeriodStart(), row.getPeriodEnd(),
+        row.getRecipientEmail());
   }
 }

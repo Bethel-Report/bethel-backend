@@ -31,6 +31,9 @@ public class GenerationOutbox {
   @Column(nullable = false, updatable = false)
   private Long bethelId;
 
+  @Column(nullable = false, updatable = false, length = 320)
+  private String recipientEmail;
+
   @Enumerated(EnumType.STRING)
   @Column(nullable = false, updatable = false, length = 20)
   private com.bethelreport.backend.reportgeneration.entities.GenerationType generationType;

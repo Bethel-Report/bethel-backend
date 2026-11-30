@@ -22,7 +22,6 @@ public class GenerationResultConsumer {
     log.info("Resultado recebido para solicitação {}: {}", message.generationRequestId(),
         message.status());
     GenerationStatus status = GenerationStatus.valueOf(message.status());
-    generationService.updateStatus(message.generationRequestId(), status, message.storageKey(),
-        message.failureReason());
+    generationService.updateStatus(message.generationRequestId(), status, message.failureReason());
   }
 }
