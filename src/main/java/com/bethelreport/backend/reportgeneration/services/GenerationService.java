@@ -12,7 +12,7 @@ import com.bethelreport.backend.reportgeneration.entities.GenerationStatus;
 import com.bethelreport.backend.reportgeneration.mappers.GenerationMapper;
 import com.bethelreport.backend.reportgeneration.repositories.GenerationOutboxRepository;
 import com.bethelreport.backend.reportgeneration.repositories.GenerationRequestRepository;
-import com.bethelreport.backend.storage.MinioStorage;
+import com.bethelreport.backend.users.entities.User;
 import com.bethelreport.backend.users.repositories.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.validation.Valid;
@@ -37,21 +37,16 @@ public class GenerationService {
   private final AuthorizationService authorization;
   private final GenerationMapper mapper;
   private final GenerationOutboxRepository outboxRepository;
-  private final MinioStorage storage;
-
-  public record DownloadResult(byte[] content, GenerationFormat format) {
-  }
 
   public GenerationService(GenerationRequestRepository repository, BethelRepository bethels,
       UserRepository users, AuthorizationService authorization, GenerationMapper mapper,
-      GenerationOutboxRepository outboxRepository, MinioStorage storage) {
+      GenerationOutboxRepository outboxRepository) {
     this.repository = repository;
     this.bethels = bethels;
     this.users = users;
     this.authorization = authorization;
     this.mapper = mapper;
     this.outboxRepository = outboxRepository;
-    this.storage = storage;
   }
 
   @Transactional
@@ -68,8 +63,9 @@ public class GenerationService {
       throw new AccessDeniedException("Autenticação necessária.");
     }
     String email = jwt.getToken().getClaimAsString("email");
-    entity.setRequester(users.findByEmailIgnoreCase(email)
-        .orElseThrow(() -> new AccessDeniedException("Usuário não encontrado.")));
+    User requester = users.findByEmailIgnoreCase(email)
+        .orElseThrow(() -> new AccessDeniedException("Usuário não encontrado."));
+    entity.setRequester(requester);
 
     entity.setGenerationType(request.type());
     entity.setFormat(request.format() != null ? request.format() : GenerationFormat.PDF);
@@ -84,6 +80,7 @@ public class GenerationService {
     GenerationOutbox outbox = new GenerationOutbox();
     outbox.setGenerationRequestId(saved.getId());
     outbox.setBethelId(bethelId);
+    outbox.setRecipientEmail(requester.getEmail());
     outbox.setGenerationType(saved.getGenerationType());
     outbox.setFormat(saved.getFormat());
     outbox.setPeriodStart(saved.getPeriodStart());
@@ -112,27 +109,15 @@ public class GenerationService {
         PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"))));
   }
 
-  public DownloadResult download(Long bethelId, Long id, Authentication authentication) {
-    requireAccess(bethelId, authentication);
-    GenerationRequest entity = find(bethelId, id);
-    if (entity.getStatus() != GenerationStatus.COMPLETED || entity.getStorageKey() == null) {
-      throw new IllegalStateException("Relatório ainda não está disponível para download.");
-    }
-    return new DownloadResult(storage.download(entity.getStorageKey()), entity.getFormat());
-  }
-
   @Transactional
-  public void updateStatus(Long id, GenerationStatus status, String storageKey,
-      String failureReason) {
+  public void updateStatus(Long id, GenerationStatus status, String failureReason) {
     GenerationRequest entity = repository.findById(id)
         .orElseThrow(() -> new EntityNotFoundException("Solicitação de geração não encontrada."));
     if (isDuplicateOrStaleStatus(entity.getStatus(), status)) {
       return;
     }
     validateStatusTransition(entity.getStatus(), status);
-    validateStatusPayload(status, storageKey);
     entity.setStatus(status);
-    entity.setStorageKey(storageKey);
     entity.setFailureReason(failureReason);
     entity.setUpdatedAt(LocalDateTime.now());
     repository.save(entity);
@@ -154,12 +139,6 @@ public class GenerationService {
     if (!valid) {
       throw new IllegalStateException(
           "Transição de status inválida: " + current + " -> " + incoming);
-    }
-  }
-
-  private void validateStatusPayload(GenerationStatus status, String storageKey) {
-    if (status == GenerationStatus.COMPLETED && (storageKey == null || storageKey.isBlank())) {
-      throw new IllegalArgumentException("storageKey obrigatório para conclusão.");
     }
   }
 

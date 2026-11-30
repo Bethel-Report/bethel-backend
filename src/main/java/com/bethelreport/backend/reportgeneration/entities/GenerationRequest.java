@@ -56,9 +56,6 @@ public class GenerationRequest {
   @Column(nullable = false)
   private LocalDate periodEnd;
 
-  @Column(length = 512)
-  private String storageKey;
-
   @Column(length = 1000)
   private String failureReason;
 

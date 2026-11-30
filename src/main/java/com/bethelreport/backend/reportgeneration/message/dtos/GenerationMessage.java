@@ -5,5 +5,5 @@ import com.bethelreport.backend.reportgeneration.entities.GenerationType;
 import java.time.LocalDate;
 
 public record GenerationMessage(Long generationRequestId, Long bethelId, GenerationType type,
-    GenerationFormat format, LocalDate periodStart, LocalDate periodEnd) {
+    GenerationFormat format, LocalDate periodStart, LocalDate periodEnd, String recipientEmail) {
 }
