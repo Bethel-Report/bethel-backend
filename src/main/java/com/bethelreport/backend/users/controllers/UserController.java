@@ -15,9 +15,9 @@ import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -57,8 +57,7 @@ public class UserController {
     Page<UserResponse> users = userService.listUsers(filter, Pagination.request(page, size));
     String requesterEmail = jwt.getClaimAsString("email");
     List<UserResponse> content = users.getContent().stream()
-        .filter(user -> !user.email().equals(requesterEmail))
-        .toList();
+        .filter(user -> !user.email().equals(requesterEmail)).toList();
     return new PageResponse<>(content, users.getNumber(), users.getSize(), users.getTotalElements(),
         users.getTotalPages());
   }

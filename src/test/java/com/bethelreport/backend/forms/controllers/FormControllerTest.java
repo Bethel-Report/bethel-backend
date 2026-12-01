@@ -137,12 +137,11 @@ class FormControllerTest {
     var pageable = Pagination.request(1, 5);
     var published = new PublishedFormResponse(1L, "Relatório Anual 2026", null, 2026,
         LocalDate.of(2026, 1, 1), LocalDate.of(2026, 3, 31), true);
-    when(formService.findPublished(pageable)).thenReturn(new PageImpl<>(List.of(published),
-        pageable, 6));
+    when(formService.findPublished(pageable))
+        .thenReturn(new PageImpl<>(List.of(published), pageable, 6));
 
     mvc.perform(get(BASE + "/published").param("page", "1").param("size", "5")
-        .with(admittedJwt("council@example.com")))
-        .andExpect(status().isOk())
+        .with(admittedJwt("council@example.com"))).andExpect(status().isOk())
         .andExpect(jsonPath("$.number").value(1))
         .andExpect(jsonPath("$.content[0].name").value("Relatório Anual 2026"));
   }
@@ -155,8 +154,7 @@ class FormControllerTest {
         .thenReturn(new PublishedFormDetailsResponse(published, formResponse().fields()));
 
     mvc.perform(get(BASE + "/published/1").with(admittedJwt("council@example.com")))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.form.openForResponses").value(true))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.form.openForResponses").value(true))
         .andExpect(jsonPath("$.fields[0].label").value("Reuniões realizadas"));
   }
 

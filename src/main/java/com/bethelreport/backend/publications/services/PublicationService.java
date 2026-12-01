@@ -1,7 +1,7 @@
 package com.bethelreport.backend.publications.services;
 
-import com.bethelreport.backend.notifications.services.NotificationService;
 import com.bethelreport.backend.bethel.repositories.BethelRepository;
+import com.bethelreport.backend.notifications.services.NotificationService;
 import com.bethelreport.backend.permissions.entities.Permission;
 import com.bethelreport.backend.permissions.entities.Role;
 import com.bethelreport.backend.publications.dtos.PublicationDetailResponse;
@@ -15,9 +15,9 @@ import com.bethelreport.backend.publications.repositories.PublicationRepository;
 import com.bethelreport.backend.users.repositories.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
 import java.time.LocalDateTime;
-import org.springframework.beans.factory.annotation.Autowired;
 import java.util.Comparator;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -83,8 +83,7 @@ public class PublicationService {
         PageRequest.of(page, size, Sort.by(order, "timelineAt", "id"))).map(mapper::toResponse);
   }
 
-  public PublicationDetailResponse get(Long id, boolean management,
-      Authentication authentication) {
+  public PublicationDetailResponse get(Long id, boolean management, Authentication authentication) {
     Permission actor = access.actor(authentication);
     Publication publication = find(id);
     if (management) {
@@ -92,15 +91,18 @@ public class PublicationService {
     } else {
       access.requireRead(actor, publication);
     }
-    List<Target> targetBethels = publication.getTargetBethelIds().isEmpty() ? List.of()
+    List<Target> targetBethels = publication.getTargetBethelIds().isEmpty()
+        ? List.of()
         : bethels.findAllById(publication.getTargetBethelIds()).stream()
             .map(bethel -> new Target(bethel.getId(), bethel.getName()))
             .sorted(Comparator.comparing(Target::id)).toList();
-    List<Target> targetUsers = publication.getTargetUserIds().isEmpty() ? List.of()
+    List<Target> targetUsers = publication.getTargetUserIds().isEmpty()
+        ? List.of()
         : users.findAllById(publication.getTargetUserIds()).stream()
             .map(user -> new Target(user.getId(), user.getName()))
             .sorted(Comparator.comparing(Target::id)).toList();
-    return new PublicationDetailResponse(mapper.toResponse(publication), targetBethels, targetUsers);
+    return new PublicationDetailResponse(mapper.toResponse(publication), targetBethels,
+        targetUsers);
   }
 
   @Transactional

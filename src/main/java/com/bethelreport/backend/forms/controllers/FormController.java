@@ -51,8 +51,7 @@ public class FormController {
   @PreAuthorize("@authorizationService.hasRole(authentication, "
       + "T(com.bethelreport.backend.permissions.entities.Role).CONSELHO_DE_BETHEL)")
   public PageResponse<PublishedFormResponse> findPublished(
-      @RequestParam(defaultValue = "0") int page,
-      @RequestParam(defaultValue = "20") int size) {
+      @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
     return PageResponse.from(formService.findPublished(Pagination.request(page, size)));
   }
 

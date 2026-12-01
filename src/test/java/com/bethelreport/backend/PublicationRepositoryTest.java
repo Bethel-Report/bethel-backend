@@ -101,30 +101,30 @@ class PublicationRepositoryTest {
     publications.saveAndFlush(hidden);
     var descending = PageRequest.of(0, 1, Sort.by(Sort.Direction.DESC, "timelineAt", "id"));
     LocalDateTime now = LocalDateTime.now();
-    var visible = publications.findFeed(false, false, own.getId(), reader.getId(), now, null, null, null,
-        descending);
+    var visible = publications.findFeed(false, false, own.getId(), reader.getId(), now, null, null,
+        null, descending);
     assertEquals(3, visible.getTotalElements());
     assertEquals(List.of(targeted.getId()), visible.map(Publication::getId).getContent());
     assertEquals(List.of(local.getId()),
-        publications
-            .findFeed(false, false, own.getId(), reader.getId(), now, null, null, null, descending.next())
-            .map(Publication::getId).getContent());
+        publications.findFeed(false, false, own.getId(), reader.getId(), now, null, null, null,
+            descending.next()).map(Publication::getId).getContent());
     var ascending = PageRequest.of(0, 10, Sort.by(Sort.Direction.ASC, "timelineAt", "id"));
     assertEquals(List.of(statewide.getId(), local.getId(), targeted.getId()),
-        publications.findFeed(false, false, own.getId(), reader.getId(), now, null, null, null, ascending)
-            .map(Publication::getId).getContent());
-    assertFalse(
-        publications.findFeed(false, false, own.getId(), reader.getId(), now, null, null, null, ascending)
-            .map(Publication::getId).getContent().contains(foreign.getId()));
-    assertEquals(2,
-        publications.findFeed(true, false, own.getId(), reader.getId(), now, null, null, null, ascending)
-            .getTotalElements());
-    assertEquals(5, publications
-        .findFeed(true, true, null, author.getId(), now, null, null, null, ascending).getTotalElements());
-    assertEquals(3,
         publications
-            .findFeed(false, false, own.getId(), reader.getId(), now, own.getId(), null, null, ascending)
+            .findFeed(false, false, own.getId(), reader.getId(), now, null, null, null, ascending)
+            .map(Publication::getId).getContent());
+    assertFalse(publications
+        .findFeed(false, false, own.getId(), reader.getId(), now, null, null, null, ascending)
+        .map(Publication::getId).getContent().contains(foreign.getId()));
+    assertEquals(2,
+        publications
+            .findFeed(true, false, own.getId(), reader.getId(), now, null, null, null, ascending)
             .getTotalElements());
+    assertEquals(5,
+        publications.findFeed(true, true, null, author.getId(), now, null, null, null, ascending)
+            .getTotalElements());
+    assertEquals(3, publications.findFeed(false, false, own.getId(), reader.getId(), now,
+        own.getId(), null, null, ascending).getTotalElements());
     for (Bethel readerBethel : List.of(own, other)) {
       assertEquals(List.of(statewide.getId()),
           publications.findFeed(false, false, readerBethel.getId(), reader.getId(), now, null,
@@ -139,10 +139,12 @@ class PublicationRepositoryTest {
         publications.findFeed(false, false, own.getId(), reader.getId(), now, null, null,
             "VISITA 100%", ascending).map(Publication::getId).getContent());
     assertEquals(List.of(statewide.getId(), foreign.getId()),
-        publications.findFeed(true, true, null, author.getId(), now, null, null,
-            "VISITA 100%", ascending).map(Publication::getId).getContent());
-    assertEquals(0, publications.findFeed(true, true, null, author.getId(), now, null, null,
-        "100_", ascending).getTotalElements());
+        publications
+            .findFeed(true, true, null, author.getId(), now, null, null, "VISITA 100%", ascending)
+            .map(Publication::getId).getContent());
+    assertEquals(0,
+        publications.findFeed(true, true, null, author.getId(), now, null, null, "100_", ascending)
+            .getTotalElements());
     targeted.setBethel(own);
     publications.saveAndFlush(targeted);
     assertEquals(2,
@@ -159,9 +161,8 @@ class PublicationRepositoryTest {
           publications.findFeed(false, false, recipient.getId(), reader.getId(), now, null,
               PublicationType.ACTIVITY, null, ascending).map(Publication::getId).getContent());
     }
-    assertEquals(0,
-        publications.findFeed(false, false, excluded.getId(), reader.getId(), now, null,
-            PublicationType.ACTIVITY, null, ascending).getTotalElements());
+    assertEquals(0, publications.findFeed(false, false, excluded.getId(), reader.getId(), now, null,
+        PublicationType.ACTIVITY, null, ascending).getTotalElements());
   }
 
   @Test

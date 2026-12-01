@@ -180,12 +180,9 @@ class UserControllerTest {
             userResponse(8L, "member@example.com", true)), pageable, 5));
 
     mockMvc.perform(get("/api/users").param("page", "1").param("size", "2").with(councilJwt()))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.content.length()").value(1))
-        .andExpect(jsonPath("$.content[0].id").value(8))
-        .andExpect(jsonPath("$.number").value(1))
-        .andExpect(jsonPath("$.size").value(2))
-        .andExpect(jsonPath("$.totalElements").value(5))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.content.length()").value(1))
+        .andExpect(jsonPath("$.content[0].id").value(8)).andExpect(jsonPath("$.number").value(1))
+        .andExpect(jsonPath("$.size").value(2)).andExpect(jsonPath("$.totalElements").value(5))
         .andExpect(jsonPath("$.totalPages").value(3));
   }
 

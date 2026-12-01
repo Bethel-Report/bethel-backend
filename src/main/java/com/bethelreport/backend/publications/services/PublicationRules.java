@@ -104,8 +104,7 @@ public class PublicationRules {
   private void validateActivityAudience(PublicationRequest request) {
     if (request.type() == PublicationType.ACTIVITY
         && request.audience() == PublicationAudience.USERS) {
-      throw new IllegalArgumentException(
-          "Atividade deve ser destinada a Bethels.");
+      throw new IllegalArgumentException("Atividade deve ser destinada a Bethels.");
     }
   }
 

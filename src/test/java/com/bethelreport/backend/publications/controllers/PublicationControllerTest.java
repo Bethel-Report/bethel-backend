@@ -384,9 +384,8 @@ class PublicationControllerTest {
 
   @Test
   void feedSupportsBothChronologicalOrdersAndBoundsPagination() throws Exception {
-    when(
-        publications.findFeed(anyBoolean(), anyBoolean(), any(), any(), any(), any(), any(), any(), any()))
-        .thenReturn(new PageImpl<>(List.of(publication)));
+    when(publications.findFeed(anyBoolean(), anyBoolean(), any(), any(), any(), any(), any(), any(),
+        any())).thenReturn(new PageImpl<>(List.of(publication)));
     for (String order : List.of("ASC", "DESC")) {
       mvc.perform(get("/api/publications?order=" + order + "&page=1&size=5").with(token()))
           .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id").value(1));
@@ -400,8 +399,8 @@ class PublicationControllerTest {
       mvc.perform(get("/api/publications?" + query).with(token()))
           .andExpect(status().isBadRequest());
     }
-    mvc.perform(get("/api/publications?type=ANNOUNCEMENT").param("title", "  Aviso  ")
-        .with(token()))
+    mvc.perform(
+        get("/api/publications?type=ANNOUNCEMENT").param("title", "  Aviso  ").with(token()))
         .andExpect(status().isOk());
     verify(publications).findFeed(eq(false), eq(false), eq(10L), eq(7L), any(), isNull(),
         eq(PublicationType.ANNOUNCEMENT), eq("Aviso"), any());
@@ -455,9 +454,8 @@ class PublicationControllerTest {
   void onlyDetailReturnsDistributionTargetsWithNames() throws Exception {
     bethel.setName("Bethel 10");
     when(bethels.findAllById(Set.of(10L))).thenReturn(List.of(bethel));
-    when(
-        publications.findFeed(anyBoolean(), anyBoolean(), any(), any(), any(), any(), any(), any(), any()))
-        .thenReturn(new PageImpl<>(List.of(publication)));
+    when(publications.findFeed(anyBoolean(), anyBoolean(), any(), any(), any(), any(), any(), any(),
+        any())).thenReturn(new PageImpl<>(List.of(publication)));
     for (boolean management : List.of(false, true)) {
       mvc.perform(get("/api/publications/1?management=" + management).with(token()))
           .andExpect(status().isOk()).andExpect(jsonPath("$.authorId").value(7))
@@ -481,8 +479,7 @@ class PublicationControllerTest {
     publication.setTargetUserIds(Set.of(7L));
     actor.getUser().setName("Usuário selecionado");
     when(users.findAllById(Set.of(7L))).thenReturn(List.of(actor.getUser()));
-    mvc.perform(get("/api/publications/1").with(token()))
-        .andExpect(status().isOk())
+    mvc.perform(get("/api/publications/1").with(token())).andExpect(status().isOk())
         .andExpect(jsonPath("$.targetBethelIds").isEmpty())
         .andExpect(jsonPath("$.targetUserIds[0].id").value(7))
         .andExpect(jsonPath("$.targetUserIds[0].name").value("Usuário selecionado"));

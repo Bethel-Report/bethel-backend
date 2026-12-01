@@ -49,8 +49,9 @@ public class FormService {
 
   public Page<PublishedFormResponse> findPublished(Pageable pageable) {
     LocalDate today = LocalDate.now();
-    return formRepository.findByStatusAndActiveTrueOrderByReferenceYearDescIdDesc(
-        FormStatus.PUBLISHED, pageable).map(form -> toPublishedForm(form, today));
+    return formRepository
+        .findByStatusAndActiveTrueOrderByReferenceYearDescIdDesc(FormStatus.PUBLISHED, pageable)
+        .map(form -> toPublishedForm(form, today));
   }
 
   public PublishedFormDetailsResponse findPublishedById(Long id) {
