@@ -4,11 +4,12 @@ package com.bethelreport.backend.bethel.controllers;
 import com.bethelreport.backend.bethel.dtos.BethelResponse;
 import com.bethelreport.backend.bethel.dtos.ValidateBethelRequest;
 import com.bethelreport.backend.bethel.services.BethelService;
+import com.bethelreport.backend.pagination.PageResponse;
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.permissions.dtos.PermissionResponse;
 import com.bethelreport.backend.permissions.services.PermissionService;
 import com.bethelreport.backend.security.annotations.GrandeConselhoOnly;
 import jakarta.validation.Valid;
-import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -36,8 +37,10 @@ public class BethelController {
 
   @GrandeConselhoOnly
   @GetMapping("/{id}/administrators")
-  public List<PermissionResponse> findAdministrators(@PathVariable Long id) {
-    return permissionService.findAdministratorsByBethelId(id);
+  public PageResponse<PermissionResponse> findAdministrators(@PathVariable Long id,
+      @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+    return PageResponse
+        .from(permissionService.findAdministratorsByBethelId(id, Pagination.request(page, size)));
   }
 
   @PostMapping
@@ -50,10 +53,11 @@ public class BethelController {
 
   @GrandeConselhoOnly
   @GetMapping
-  public List<BethelResponse> findAll(@RequestParam(required = false) String name,
-      @RequestParam(required = false) Boolean active) {
+  public PageResponse<BethelResponse> findAll(@RequestParam(required = false) String name,
+      @RequestParam(required = false) Boolean active, @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "20") int size) {
 
-    return bethelService.findAll(name, active);
+    return PageResponse.from(bethelService.findAll(name, active, Pagination.request(page, size)));
   }
 
   @PreAuthorize("@authorizationService.canAccessBethel(#p0, authentication)")

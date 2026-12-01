@@ -5,6 +5,7 @@ import com.bethelreport.backend.bethel.dtos.ValidateBethelRequest;
 import com.bethelreport.backend.bethel.entities.Bethel;
 import com.bethelreport.backend.bethel.mappers.BethelMapper;
 import com.bethelreport.backend.bethel.repositories.BethelRepository;
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.permissions.services.PermissionService;
 import com.bethelreport.backend.permissions.services.AuthorizationService;
 import java.time.LocalDate;
@@ -12,6 +13,8 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.server.ResponseStatusException;
@@ -103,25 +106,28 @@ class BethelServiceTest {
 
   @Test
   void listsAllWhenFilterIsNullOrBlank() {
-    when(repository.findByFilters(null, null))
-        .thenReturn(List.of(entity(1, 12, true), entity(2, 13, false)));
-    assertEquals(2, service.findAll(null, null).size());
-    assertEquals(2, service.findAll("  ", null).size());
-    verify(repository, times(2)).findByFilters(null, null);
+    when(repository.findByFilters(null, null, Pagination.request(0, 20))).thenReturn(new PageImpl<>(
+        List.of(entity(1, 12, true), entity(2, 13, false)), Pagination.request(0, 20), 2));
+    assertEquals(2, service.findAll(null, null, Pagination.request(0, 20)).getNumberOfElements());
+    assertEquals(2, service.findAll("  ", null, Pagination.request(0, 20)).getNumberOfElements());
+    verify(repository, times(2)).findByFilters(null, null, Pagination.request(0, 20));
     verify(repository, never()).findByNameContainingIgnoreCase(any());
   }
 
   @Test
   void listsByTrimmedName() {
-    when(repository.findByFilters("Lírios", null)).thenReturn(List.of(entity(1, 12, true)));
-    assertEquals(1, service.findAll("  Lírios  ", null).size());
-    verify(repository).findByFilters("Lírios", null);
+    when(repository.findByFilters("Lírios", null, Pagination.request(0, 20)))
+        .thenReturn(new PageImpl<>(List.of(entity(1, 12, true)), Pagination.request(0, 20), 1));
+    assertEquals(1,
+        service.findAll("  Lírios  ", null, Pagination.request(0, 20)).getNumberOfElements());
+    verify(repository).findByFilters("Lírios", null, Pagination.request(0, 20));
   }
 
   @Test
   void returnsEmptyListWhenNoMatches() {
-    when(repository.findByFilters("inexistente", null)).thenReturn(List.of());
-    assertTrue(service.findAll("inexistente", null).isEmpty());
+    when(repository.findByFilters("inexistente", null, Pagination.request(0, 20)))
+        .thenReturn(Page.empty(Pagination.request(0, 20)));
+    assertTrue(service.findAll("inexistente", null, Pagination.request(0, 20)).isEmpty());
   }
 
   @Test

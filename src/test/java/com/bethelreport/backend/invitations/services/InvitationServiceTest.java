@@ -24,6 +24,7 @@ import com.bethelreport.backend.invitations.mappers.InvitationMapper;
 import com.bethelreport.backend.invitations.mappers.InvitationMapperImpl;
 import com.bethelreport.backend.invitations.repositories.InvitationRepository;
 import com.bethelreport.backend.keycloak.services.KeycloakUserService;
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.permissions.entities.Role;
 import com.bethelreport.backend.permissions.services.AuthorizationService;
 import java.time.LocalDateTime;
@@ -32,6 +33,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -260,14 +263,15 @@ class InvitationServiceTest {
     Invitation invitation = buildInvitation(1L, "a@example.com", InvitationStatus.PENDING, 10L,
         Role.MEMBRO_ATIVO);
 
-    when(invitationRepository.findByBethelId(10L)).thenReturn(List.of(invitation));
+    when(invitationRepository.findByBethelId(10L, Pagination.request(0, 20)))
+        .thenReturn(new PageImpl<>(List.of(invitation), Pagination.request(0, 20), 1));
 
-    List<InvitationResponse> result = invitationService.listInvitations();
+    Page<InvitationResponse> result = invitationService.listInvitations(Pagination.request(0, 20));
 
-    assertEquals(1, result.size());
-    assertEquals("a@example.com", result.getFirst().email());
-    verify(invitationRepository).findByBethelId(10L);
-    verify(invitationRepository, never()).findAll();
+    assertEquals(1, result.getNumberOfElements());
+    assertEquals("a@example.com", result.getContent().getFirst().email());
+    verify(invitationRepository).findByBethelId(10L, Pagination.request(0, 20));
+    verify(invitationRepository, never()).findAll(Pagination.request(0, 20));
   }
 
   @Test
@@ -276,13 +280,14 @@ class InvitationServiceTest {
     Invitation invitation = buildInvitation(1L, "a@example.com", InvitationStatus.PENDING, 10L,
         Role.MEMBRO_ATIVO);
 
-    when(invitationRepository.findAll()).thenReturn(List.of(invitation));
+    when(invitationRepository.findAll(Pagination.request(0, 20)))
+        .thenReturn(new PageImpl<>(List.of(invitation), Pagination.request(0, 20), 1));
 
-    List<InvitationResponse> result = invitationService.listInvitations();
+    Page<InvitationResponse> result = invitationService.listInvitations(Pagination.request(0, 20));
 
-    assertEquals(1, result.size());
-    verify(invitationRepository).findAll();
-    verify(invitationRepository, never()).findByBethelId(any());
+    assertEquals(1, result.getNumberOfElements());
+    verify(invitationRepository).findAll(Pagination.request(0, 20));
+    verify(invitationRepository, never()).findByBethelId(any(), any());
   }
 
   @Test

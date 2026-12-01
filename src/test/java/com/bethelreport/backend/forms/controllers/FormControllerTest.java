@@ -16,9 +16,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.bethelreport.backend.bethel.entities.Bethel;
 import com.bethelreport.backend.forms.dtos.FormFieldResponse;
 import com.bethelreport.backend.forms.dtos.FormResponse;
+import com.bethelreport.backend.forms.dtos.PublishedFormDetailsResponse;
+import com.bethelreport.backend.forms.dtos.PublishedFormResponse;
 import com.bethelreport.backend.forms.entities.FormFieldType;
 import com.bethelreport.backend.forms.entities.FormStatus;
 import com.bethelreport.backend.forms.services.FormService;
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.permissions.entities.Permission;
 import com.bethelreport.backend.permissions.entities.Role;
 import com.bethelreport.backend.permissions.repositories.PermissionRepository;
@@ -34,6 +37,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -79,9 +83,10 @@ class FormControllerTest {
 
   @Test
   void listsFormsWithGrandeConselho() throws Exception {
-    when(formService.findAll()).thenReturn(List.of(formResponse()));
+    when(formService.findAll(Pagination.request(0, 20)))
+        .thenReturn(new PageImpl<>(List.of(formResponse()), Pagination.request(0, 20), 1));
     mvc.perform(get(BASE).with(admittedJwt())).andExpect(status().isOk())
-        .andExpect(jsonPath("$[0].name").value("Relatório Anual 2026"));
+        .andExpect(jsonPath("$.content[0].name").value("Relatório Anual 2026"));
   }
 
   @Test
@@ -125,6 +130,48 @@ class FormControllerTest {
     when(formService.close(1L)).thenReturn(closed);
     mvc.perform(patch(BASE + "/1/close").with(admittedJwt())).andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("CLOSED"));
+  }
+
+  @Test
+  void conselhoCanListPublishedForms() throws Exception {
+    var pageable = Pagination.request(1, 5);
+    var published = new PublishedFormResponse(1L, "Relatório Anual 2026", null, 2026,
+        LocalDate.of(2026, 1, 1), LocalDate.of(2026, 3, 31), true);
+    when(formService.findPublished(pageable)).thenReturn(new PageImpl<>(List.of(published),
+        pageable, 6));
+
+    mvc.perform(get(BASE + "/published").param("page", "1").param("size", "5")
+        .with(admittedJwt("council@example.com")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.number").value(1))
+        .andExpect(jsonPath("$.content[0].name").value("Relatório Anual 2026"));
+  }
+
+  @Test
+  void conselhoCanReadPublishedFormFields() throws Exception {
+    var published = new PublishedFormResponse(1L, "Relatório Anual 2026", null, 2026,
+        LocalDate.of(2026, 1, 1), LocalDate.of(2026, 3, 31), true);
+    when(formService.findPublishedById(1L))
+        .thenReturn(new PublishedFormDetailsResponse(published, formResponse().fields()));
+
+    mvc.perform(get(BASE + "/published/1").with(admittedJwt("council@example.com")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.form.openForResponses").value(true))
+        .andExpect(jsonPath("$.fields[0].label").value("Reuniões realizadas"));
+  }
+
+  @Test
+  void memberCannotReadPublishedFormFields() throws Exception {
+    mvc.perform(get(BASE + "/published/1").with(admittedJwt("member@example.com")))
+        .andExpect(status().isForbidden());
+    verifyNoInteractions(formService);
+  }
+
+  @Test
+  void memberCannotListPublishedForms() throws Exception {
+    mvc.perform(get(BASE + "/published").with(admittedJwt("member@example.com")))
+        .andExpect(status().isForbidden());
+    verifyNoInteractions(formService);
   }
 
   @Test

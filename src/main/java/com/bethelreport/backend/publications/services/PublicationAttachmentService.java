@@ -13,8 +13,9 @@ import com.bethelreport.backend.storage.UploadPolicy;
 import jakarta.persistence.EntityNotFoundException;
 import java.io.ByteArrayInputStream;
 import java.time.LocalDateTime;
-import java.util.List;
 import java.util.UUID;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -73,10 +74,10 @@ public class PublicationAttachmentService {
     return result;
   }
 
-  public List<AttachmentResponse> list(Long id, boolean management, Authentication authentication) {
+  public Page<AttachmentResponse> list(Long id, boolean management, Authentication authentication,
+      Pageable pageable) {
     authorizeRead(id, management, authentication);
-    return attachments.findAllByPublicationIdOrderByIdAsc(id).stream().map(mapper::toResponse)
-        .toList();
+    return attachments.findAllByPublicationIdOrderByIdAsc(id, pageable).map(mapper::toResponse);
   }
 
   public ResponseEntity<byte[]> download(Long id, Long attachmentId, boolean management,

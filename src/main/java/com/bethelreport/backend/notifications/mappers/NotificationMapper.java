@@ -10,6 +10,7 @@ import org.mapstruct.ReportingPolicy;
 @FunctionalInterface
 public interface NotificationMapper {
   @Mapping(target = "id", source = "notification.id")
+  @Mapping(target = "userNotificationId", source = "id")
   @Mapping(target = "title", source = "notification.title")
   @Mapping(target = "content", source = "notification.content")
   @Mapping(target = "sourceType", source = "notification.sourceType")

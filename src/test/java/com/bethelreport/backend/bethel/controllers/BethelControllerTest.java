@@ -1,5 +1,6 @@
 package com.bethelreport.backend.bethel.controllers;
 
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.security.config.SecurityConfig;
 import com.bethelreport.backend.permissions.services.PermissionService;
 import com.bethelreport.backend.permissions.dtos.PermissionResponse;
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -61,10 +63,11 @@ class BethelControllerTest {
 
   @Test
   void grandCouncilCanListAdministrators() throws Exception {
-    when(permissionService.findAdministratorsByBethelId(10L))
-        .thenReturn(List.of(new PermissionResponse(2L, 1L, Role.CONSELHO_DE_BETHEL, 10L, true)));
+    when(permissionService.findAdministratorsByBethelId(10L, Pagination.request(0, 20))).thenReturn(
+        new PageImpl<>(List.of(new PermissionResponse(2L, 1L, Role.CONSELHO_DE_BETHEL, 10L, true)),
+            Pagination.request(0, 20), 1));
     mvc.perform(get(BASE + "/10/administrators").with(admittedJwt())).andExpect(status().isOk())
-        .andExpect(jsonPath("$[0].userId").value(1));
+        .andExpect(jsonPath("$.content[0].userId").value(1));
   }
 
   @Test
@@ -129,17 +132,19 @@ class BethelControllerTest {
 
   @Test
   void listsBethels() throws Exception {
-    when(service.findAll(null, null)).thenReturn(List.of(response(true)));
+    when(service.findAll(null, null, Pagination.request(0, 20)))
+        .thenReturn(new PageImpl<>(List.of(response(true)), Pagination.request(0, 20), 1));
     mvc.perform(get(BASE).with(admittedJwt())).andExpect(status().isOk())
-        .andExpect(jsonPath("$[0].number").value(12));
+        .andExpect(jsonPath("$.content[0].number").value(12));
   }
 
   @Test
   void filtersBethelsByName() throws Exception {
-    when(service.findAll("Lírios", null)).thenReturn(List.of(response(true)));
+    when(service.findAll("Lírios", null, Pagination.request(0, 20)))
+        .thenReturn(new PageImpl<>(List.of(response(true)), Pagination.request(0, 20), 1));
     mvc.perform(get(BASE).param("name", "Lírios").with(admittedJwt())).andExpect(status().isOk())
-        .andExpect(jsonPath("$[0].name").value("Lírios do Vale"));
-    verify(service).findAll("Lírios", null);
+        .andExpect(jsonPath("$.content[0].name").value("Lírios do Vale"));
+    verify(service).findAll("Lírios", null, Pagination.request(0, 20));
   }
 
   @Test

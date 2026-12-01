@@ -16,6 +16,7 @@ public interface PublicationRepository extends JpaRepository<Publication, Long> 
   @Query("""
       SELECT p FROM Publication p
       WHERE (:type IS NULL OR p.type = :type)
+        AND (:title IS NULL OR LOCATE(LOWER(CAST(:title AS string)), LOWER(p.title)) > 0)
         AND (:bethelFilter IS NULL OR p.bethel.id = :bethelFilter
         OR :bethelFilter MEMBER OF p.targetBethelIds
         OR p.audience = ALL_BETHELS
@@ -34,7 +35,7 @@ public interface PublicationRepository extends JpaRepository<Publication, Long> 
       @Param("global") boolean global, @Param("bethelId") Long bethelId,
       @Param("userId") Long userId, @Param("now") LocalDateTime now,
       @Param("bethelFilter") Long bethelFilter, @Param("type") PublicationType type,
-      Pageable pageable);
+      @Param("title") String title, Pageable pageable);
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("SELECT p FROM Publication p WHERE p.id = :id")
