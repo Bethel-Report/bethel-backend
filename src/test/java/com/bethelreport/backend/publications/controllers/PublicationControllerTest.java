@@ -299,7 +299,9 @@ class PublicationControllerTest {
   void nonAdministrativeMembersCanReadButCannotCreateEditDeleteOrUpload() throws Exception {
     for (Role role : List.of(Role.MEMBRO_ATIVO, Role.MEMBRO_DE_MAIORIDADE)) {
       actor.setRole(role);
-      mvc.perform(get("/api/publications/1").with(token())).andExpect(status().isOk());
+      mvc.perform(get("/api/publications/1").with(token())).andExpect(status().isOk())
+          .andExpect(jsonPath("$.targetBethelIds").doesNotExist())
+          .andExpect(jsonPath("$.targetUserIds").doesNotExist());
       mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
           .content(mapper.writeValueAsString(activity()))).andExpect(status().isForbidden());
       mvc.perform(put("/api/publications/1").with(token()).contentType(MediaType.APPLICATION_JSON)
@@ -345,10 +347,20 @@ class PublicationControllerTest {
     publication.setType(PublicationType.GUIDANCE);
     publication.setActivityDate(null);
     publication.setBethel(null);
-    mvc.perform(get("/api/publications/1").with(token())).andExpect(status().isOk());
+    publication.setAudience(PublicationAudience.USERS);
+    publication.setTargetBethelIds(Set.of());
+    publication.setTargetUserIds(Set.of(7L));
+    when(users.findAllById(Set.of(7L))).thenReturn(List.of(actor.getUser()));
+    mvc.perform(get("/api/publications/1").with(token())).andExpect(status().isOk())
+        .andExpect(jsonPath("$.targetBethelIds").doesNotExist())
+        .andExpect(jsonPath("$.targetUserIds").doesNotExist());
+    verify(users, never()).findAllById(any());
     mvc.perform(get("/api/publications/1?management=true").with(token()))
         .andExpect(status().isForbidden());
     mvc.perform(delete("/api/publications/1").with(token())).andExpect(status().isForbidden());
+    actor.setRole(Role.GRANDE_CONSELHO);
+    mvc.perform(get("/api/publications/1?management=true").with(token()))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.targetUserIds[0].id").value(7));
   }
 
   @Test

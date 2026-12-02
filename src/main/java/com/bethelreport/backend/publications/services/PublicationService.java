@@ -86,10 +86,14 @@ public class PublicationService {
   public PublicationDetailResponse get(Long id, boolean management, Authentication authentication) {
     Permission actor = access.actor(authentication);
     Publication publication = find(id);
+    Long bethelId = access.bethelId(publication);
     if (management) {
-      access.requireManagement(actor, access.bethelId(publication));
+      access.requireManagement(actor, bethelId);
     } else {
       access.requireRead(actor, publication);
+      if (!access.canManage(actor, bethelId)) {
+        return new PublicationDetailResponse(mapper.toResponse(publication), null, null);
+      }
     }
     List<Target> targetBethels = publication.getTargetBethelIds().isEmpty()
         ? List.of()

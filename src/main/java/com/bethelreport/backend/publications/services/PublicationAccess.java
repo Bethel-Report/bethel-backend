@@ -57,13 +57,16 @@ public class PublicationAccess {
   }
 
   public void requireManagement(Permission actor, Long bethelId) {
-    if (actor.getRole() == Role.GRANDE_CONSELHO) {
-      return;
-    }
-    if (actor.getRole() != Role.CONSELHO_DE_BETHEL || bethelId == null || actor.getBethel() == null
-        || !Objects.equals(bethelId, actor.getBethel().getId()) || !actor.getBethel().isActive()) {
+    if (!canManage(actor, bethelId)) {
       throw new AccessDeniedException("Sem permissão para gerenciar esta publicação.");
     }
+  }
+
+  public boolean canManage(Permission actor, Long bethelId) {
+    return actor.getRole() == Role.GRANDE_CONSELHO
+        || (actor.getRole() == Role.CONSELHO_DE_BETHEL && bethelId != null
+            && actor.getBethel() != null && Objects.equals(bethelId, actor.getBethel().getId())
+            && actor.getBethel().isActive());
   }
 
   public Long bethelId(Publication publication) {
