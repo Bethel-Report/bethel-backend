@@ -2,7 +2,7 @@ package com.bethelreport.backend.notifications.controllers;
 
 import com.bethelreport.backend.notifications.dtos.NotificationResponse;
 import com.bethelreport.backend.notifications.services.NotificationService;
-import org.springframework.data.domain.Page;
+import com.bethelreport.backend.pagination.PageResponse;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -23,9 +23,9 @@ public class NotificationController {
   }
 
   @GetMapping
-  public Page<NotificationResponse> list(@RequestParam(defaultValue = "0") int page,
+  public PageResponse<NotificationResponse> list(@RequestParam(defaultValue = "0") int page,
       @RequestParam(defaultValue = "20") int size, Authentication authentication) {
-    return notificationService.list(authentication, page, size);
+    return PageResponse.from(notificationService.list(authentication, page, size));
   }
 
   @GetMapping("/unread-count")

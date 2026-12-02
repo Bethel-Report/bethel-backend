@@ -19,6 +19,7 @@ import com.bethelreport.backend.forms.entities.FormFieldType;
 import com.bethelreport.backend.forms.entities.FormStatus;
 import com.bethelreport.backend.forms.mappers.FormMapper;
 import com.bethelreport.backend.forms.repositories.FormRepository;
+import com.bethelreport.backend.pagination.Pagination;
 import jakarta.persistence.EntityNotFoundException;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -27,6 +28,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mapstruct.factory.Mappers;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 
 class FormServiceTest {
   private FormRepository repository;
@@ -194,10 +197,11 @@ class FormServiceTest {
   @Test
   void listsAllForms() {
     Form form = draftForm(1L);
-    when(repository.findAllByOrderByReferenceYearDescIdDesc()).thenReturn(List.of(form));
-    List<FormResponse> result = service.findAll();
-    assertEquals(1, result.size());
-    assertEquals("Relatório Anual 2026", result.get(0).name());
+    when(repository.findAllByOrderByReferenceYearDescIdDesc(Pagination.request(0, 20)))
+        .thenReturn(new PageImpl<>(List.of(form), Pagination.request(0, 20), 1));
+    Page<FormResponse> result = service.findAll(Pagination.request(0, 20));
+    assertEquals(1, result.getNumberOfElements());
+    assertEquals("Relatório Anual 2026", result.getContent().get(0).name());
   }
 
   @Test

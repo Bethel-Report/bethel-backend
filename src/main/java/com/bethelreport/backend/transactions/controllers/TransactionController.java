@@ -2,7 +2,7 @@ package com.bethelreport.backend.transactions.controllers;
 
 import static org.springframework.format.annotation.DateTimeFormat.ISO.DATE;
 
-import com.bethelreport.backend.transactions.dtos.TransactionPage;
+import com.bethelreport.backend.transactions.dtos.TransactionOverview;
 import com.bethelreport.backend.transactions.dtos.TransactionRequest;
 import com.bethelreport.backend.transactions.dtos.TransactionResponse;
 import com.bethelreport.backend.transactions.entities.TransactionType;
@@ -40,7 +40,7 @@ public class TransactionController {
   }
 
   @GetMapping
-  public TransactionPage list(@PathVariable Long bethelId,
+  public TransactionOverview list(@PathVariable Long bethelId,
       @RequestParam(required = false) TransactionType type,
       @RequestParam(required = false) @DateTimeFormat(iso = DATE) LocalDate startDate,
       @RequestParam(required = false) @DateTimeFormat(iso = DATE) LocalDate endDate,

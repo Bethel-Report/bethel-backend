@@ -9,7 +9,8 @@ import com.bethelreport.backend.bethel.repositories.BethelRepository;
 import com.bethelreport.backend.permissions.entities.Role;
 import com.bethelreport.backend.permissions.services.AuthorizationService;
 import com.bethelreport.backend.permissions.services.PermissionService;
-import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -48,9 +49,10 @@ public class BethelService {
   }
 
   @Transactional(readOnly = true)
-  public List<BethelResponse> findAll(String name, Boolean active) {
+  public Page<BethelResponse> findAll(String name, Boolean active, Pageable pageable) {
     String normalizedName = name == null || name.isBlank() ? null : name.trim();
-    return bethelMapper.toList(bethelRepository.findByFilters(normalizedName, active));
+    return bethelRepository.findByFilters(normalizedName, active, pageable)
+        .map(bethelMapper::toResponse);
   }
 
   @Transactional(readOnly = true)

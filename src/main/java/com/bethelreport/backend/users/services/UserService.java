@@ -22,8 +22,9 @@ import com.bethelreport.backend.users.mappers.UserMapper;
 import com.bethelreport.backend.users.repositories.UserRepository;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -97,7 +98,7 @@ public class UserService {
     });
   }
 
-  public List<UserResponse> listUsers(UserFilters filter) {
+  public Page<UserResponse> listUsers(UserFilters filter, Pageable pageable) {
     Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
     UserFilters filters = filter == null ? new UserFilters(null, null, null, null) : filter;
     String email = filters.email() == null || filters.email().isBlank()
@@ -106,15 +107,16 @@ public class UserService {
 
     if (authorizationService.isGrandeConselho(authentication)) {
       return userRepository
-          .searchUsers(email, filters.bethelId(), filters.status(), filters.profile()).stream()
-          .map(userMapper::toResponse).toList();
+          .searchUsers(email, filters.bethelId(), filters.status(), filters.profile(), pageable)
+          .map(userMapper::toResponse);
     }
 
     if (authorizationService.hasRole(authentication, Role.CONSELHO_DE_BETHEL)) {
       Long bethelId = authorizationService.getAuthorizedBethelId(authentication);
 
-      return userRepository.searchUsers(email, bethelId, filters.status(), filters.profile())
-          .stream().map(userMapper::toResponse).toList();
+      return userRepository
+          .searchUsers(email, bethelId, filters.status(), filters.profile(), pageable)
+          .map(userMapper::toResponse);
     }
 
     throw new AccessDeniedException("Você não possui permissão para listar usuários.");

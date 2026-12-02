@@ -21,8 +21,8 @@ public class PublicationDateRules {
   }
 
   private void requireActivityDate(PublicationRequest request) {
-    if (request.activityDate() == null || request.bethelId() == null) {
-      throw new IllegalArgumentException("Atividade exige data de realização e Bethel.");
+    if (request.activityDate() == null) {
+      throw new IllegalArgumentException("Atividade exige data de realização.");
     }
   }
 

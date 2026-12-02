@@ -4,6 +4,8 @@ import com.bethelreport.backend.forms.dtos.CloneFormRequest;
 import com.bethelreport.backend.forms.dtos.CreateFormRequest;
 import com.bethelreport.backend.forms.dtos.FormFieldRequest;
 import com.bethelreport.backend.forms.dtos.FormResponse;
+import com.bethelreport.backend.forms.dtos.PublishedFormDetailsResponse;
+import com.bethelreport.backend.forms.dtos.PublishedFormResponse;
 import com.bethelreport.backend.forms.dtos.UpdateFormRequest;
 import com.bethelreport.backend.forms.entities.Form;
 import com.bethelreport.backend.forms.entities.FormField;
@@ -18,6 +20,8 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,8 +42,32 @@ public class FormService {
     this.notificationService = notificationService;
   }
 
-  public List<FormResponse> findAll() {
-    return formMapper.toResponseList(formRepository.findAllByOrderByReferenceYearDescIdDesc());
+  public Page<FormResponse> findAll(Pageable pageable) {
+    return formRepository.findAllByOrderByReferenceYearDescIdDesc(pageable)
+        .map(formMapper::toResponse);
+  }
+
+  public Page<PublishedFormResponse> findPublished(Pageable pageable) {
+    LocalDate today = LocalDate.now();
+    return formRepository
+        .findByStatusAndActiveTrueOrderByReferenceYearDescIdDesc(FormStatus.PUBLISHED, pageable)
+        .map(form -> toPublishedForm(form, today));
+  }
+
+  public PublishedFormDetailsResponse findPublishedById(Long id) {
+    Form form = formRepository.findByIdAndStatusAndActiveTrue(id, FormStatus.PUBLISHED)
+        .orElseThrow(() -> new EntityNotFoundException("Formulário publicado não encontrado."));
+    return new PublishedFormDetailsResponse(toPublishedForm(form, LocalDate.now()),
+        formMapper.toResponse(form).fields());
+  }
+
+  private PublishedFormResponse toPublishedForm(Form form, LocalDate today) {
+    LocalDate openingDate = form.getOpeningDate();
+    LocalDate closingDate = form.getClosingDate();
+    boolean openForResponses = openingDate != null && closingDate != null
+        && !today.isBefore(openingDate) && !today.isAfter(closingDate);
+    return new PublishedFormResponse(form.getId(), form.getName(), form.getDescription(),
+        form.getReferenceYear(), openingDate, closingDate, openForResponses);
   }
 
   public FormResponse findById(Long id) {
