@@ -359,8 +359,8 @@ class PublicationControllerTest {
         .andExpect(status().isForbidden());
     mvc.perform(delete("/api/publications/1").with(token())).andExpect(status().isForbidden());
     actor.setRole(Role.GRANDE_CONSELHO);
-    mvc.perform(get("/api/publications/1?management=true").with(token()))
-        .andExpect(status().isOk()).andExpect(jsonPath("$.targetUserIds[0].id").value(7));
+    mvc.perform(get("/api/publications/1?management=true").with(token())).andExpect(status().isOk())
+        .andExpect(jsonPath("$.targetUserIds[0].id").value(7));
   }
 
   @Test

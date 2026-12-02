@@ -63,10 +63,9 @@ public class PublicationAccess {
   }
 
   public boolean canManage(Permission actor, Long bethelId) {
-    return actor.getRole() == Role.GRANDE_CONSELHO
-        || (actor.getRole() == Role.CONSELHO_DE_BETHEL && bethelId != null
-            && actor.getBethel() != null && Objects.equals(bethelId, actor.getBethel().getId())
-            && actor.getBethel().isActive());
+    return actor.getRole() == Role.GRANDE_CONSELHO || (actor.getRole() == Role.CONSELHO_DE_BETHEL
+        && bethelId != null && actor.getBethel() != null
+        && Objects.equals(bethelId, actor.getBethel().getId()) && actor.getBethel().isActive());
   }
 
   public Long bethelId(Publication publication) {
