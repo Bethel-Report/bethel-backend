@@ -11,6 +11,8 @@ import static org.mockito.Mockito.when;
 import com.bethelreport.backend.forms.dtos.CloneFormRequest;
 import com.bethelreport.backend.forms.dtos.CreateFormRequest;
 import com.bethelreport.backend.forms.dtos.FormFieldRequest;
+import com.bethelreport.backend.forms.dtos.FormFieldResponse;
+import com.bethelreport.backend.notifications.services.NotificationService;
 import com.bethelreport.backend.forms.dtos.FormResponse;
 import com.bethelreport.backend.forms.dtos.UpdateFormRequest;
 import com.bethelreport.backend.forms.entities.Form;
@@ -26,6 +28,8 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import org.mapstruct.factory.Mappers;
 
 class FormServiceTest {
@@ -41,34 +45,37 @@ class FormServiceTest {
   }
 
   @Test
-  void createsFormWithFields() {
+  void createsDraftAndReturnsSameFieldConfigurationOnRead() {
     saveReturnsArgument();
-    FormResponse result = service.create(createRequest());
-    assertEquals("Relatório Anual 2026", result.name());
+    FormFieldRequest field = new FormFieldRequest("Categoria", FormFieldType.SELECT, true,
+        "Atividades", "category", true, "{}", 1, List.of("A", "B"));
+    var request = new CreateFormRequest("Form", null, 2026, LocalDate.of(2026, 1, 1),
+        LocalDate.of(2026, 1, 2), List.of(field));
+
+    FormResponse result = service.create(request);
+
+    assertEquals("Form", result.name());
     assertEquals(2026, result.referenceYear());
     assertEquals(FormStatus.DRAFT, result.status());
-    assertEquals(1, result.fields().size());
-    assertEquals("Reuniões realizadas", result.fields().get(0).label());
     assertNotNull(result.createdAt());
-    verify(repository).save(any(Form.class));
+    assertEquals(List.of(new FormFieldResponse(null, "Categoria", FormFieldType.SELECT, true,
+        "Atividades", "category", true, "{}", 1, List.of("A", "B"))), result.fields());
+
+    var saved = org.mockito.ArgumentCaptor.forClass(Form.class);
+    verify(repository).save(saved.capture());
+    when(repository.findById(result.id())).thenReturn(Optional.of(saved.getValue()));
+    when(repository.findAllByOrderByReferenceYearDescIdDesc())
+        .thenReturn(List.of(saved.getValue()));
+
+    assertEquals(result, service.findById(result.id()));
+    assertEquals(List.of(result), service.findAll());
   }
 
-  @Test
-  void createsFormWithSelectFieldOptions() {
-    saveReturnsArgument();
-    FormFieldRequest selectField = new FormFieldRequest("Categoria", FormFieldType.SELECT, true,
-        null, null, null, null, 1, List.of("A", "B", "C"));
+  @ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"2026-05-31", "2026-06-01"})
+  void rejectsClosingDateAtOrBeforeOpeningDate(String closing) {
     CreateFormRequest request = new CreateFormRequest("Formulário", null, 2026,
-        LocalDate.of(2026, 1, 1), LocalDate.of(2026, 3, 31), List.of(selectField));
-    FormResponse result = service.create(request);
-    assertEquals(FormFieldType.SELECT, result.fields().get(0).type());
-    assertEquals(List.of("A", "B", "C"), result.fields().get(0).options());
-  }
-
-  @Test
-  void rejectsClosingDateBeforeOpeningDate() {
-    CreateFormRequest request = new CreateFormRequest("Formulário", null, 2026,
-        LocalDate.of(2026, 6, 1), LocalDate.of(2026, 1, 1), List.of(fieldRequest()));
+        LocalDate.of(2026, 6, 1), LocalDate.parse(closing), List.of(fieldRequest()));
     assertThrows(IllegalArgumentException.class, () -> service.create(request));
   }
 
@@ -97,30 +104,20 @@ class FormServiceTest {
     assertEquals("Campo Novo", result.fields().get(0).label());
   }
 
-  @Test
-  void rejectsUpdateOfPublishedForm() {
-    Form published = draftForm(1L);
-    published.setStatus(FormStatus.PUBLISHED);
-    when(repository.findById(1L)).thenReturn(Optional.of(published));
+  @ParameterizedTest
+  @EnumSource(value = FormStatus.class, names = {"PUBLISHED", "CLOSED"})
+  void rejectsUpdatingFormsThatAreNotDrafts(FormStatus status) {
+    Form form = draftForm(1L);
+    form.setStatus(status);
+    when(repository.findById(1L)).thenReturn(Optional.of(form));
 
     UpdateFormRequest request = new UpdateFormRequest("Novo Nome", null, 2026, null, null,
         List.of(fieldRequest()));
-    assertThrows(IllegalStateException.class, () -> service.update(1L, request));
+    assertThrows(IllegalStateException.class, () -> service.update(1L, request), status.name());
   }
 
   @Test
-  void rejectsUpdateOfClosedForm() {
-    Form closed = draftForm(1L);
-    closed.setStatus(FormStatus.CLOSED);
-    when(repository.findById(1L)).thenReturn(Optional.of(closed));
-
-    UpdateFormRequest request = new UpdateFormRequest("Novo Nome", null, 2026, null, null,
-        List.of(fieldRequest()));
-    assertThrows(IllegalStateException.class, () -> service.update(1L, request));
-  }
-
-  @Test
-  void publishesDraftForm() {
+  void publishesAndClosesForm() {
     Form form = draftForm(1L);
     form.setOpeningDate(LocalDate.of(2026, 1, 1));
     form.setClosingDate(LocalDate.of(2026, 3, 31));
@@ -128,38 +125,32 @@ class FormServiceTest {
     when(repository.findById(1L)).thenReturn(Optional.of(form));
     saveReturnsArgument();
 
+    var notifications = org.mockito.Mockito.mock(NotificationService.class);
+    service.setNotificationService(notifications);
     FormResponse result = service.publish(1L);
     assertEquals(FormStatus.PUBLISHED, result.status());
+    assertEquals(FormStatus.CLOSED, service.close(1L).status());
+    verify(notifications).notifyFormPublished(form);
   }
 
-  @Test
-  void rejectsPublishWithoutFields() {
+  @ParameterizedTest
+  @org.junit.jupiter.params.provider.CsvSource({
+      "false, true, true, Formulário deve possuir ao menos um campo para ser publicado.",
+      "true, false, true, Formulário deve possuir datas de abertura e encerramento para ser publicado.",
+      "true, true, false, Formulário deve possuir datas de abertura e encerramento para ser publicado."})
+  void rejectsPublishingBeforeAllRequirementsAreMet(boolean hasField, boolean hasOpening,
+      boolean hasClosing, String expectedMessage) {
     Form form = draftForm(1L);
-    form.setOpeningDate(LocalDate.of(2026, 1, 1));
-    form.setClosingDate(LocalDate.of(2026, 3, 31));
+    if (hasField) {
+      addField(form, "Campo 1", FormFieldType.TEXT);
+    }
+    form.setOpeningDate(hasOpening ? LocalDate.of(2026, 1, 1) : null);
+    form.setClosingDate(hasClosing ? LocalDate.of(2026, 3, 31) : null);
     when(repository.findById(1L)).thenReturn(Optional.of(form));
 
-    assertThrows(IllegalStateException.class, () -> service.publish(1L));
-  }
-
-  @Test
-  void rejectsPublishWithoutDates() {
-    Form form = draftForm(1L);
-    addField(form, "Campo 1", FormFieldType.TEXT);
-    when(repository.findById(1L)).thenReturn(Optional.of(form));
-
-    assertThrows(IllegalStateException.class, () -> service.publish(1L));
-  }
-
-  @Test
-  void closesPublishedForm() {
-    Form form = draftForm(1L);
-    form.setStatus(FormStatus.PUBLISHED);
-    when(repository.findById(1L)).thenReturn(Optional.of(form));
-    saveReturnsArgument();
-
-    FormResponse result = service.close(1L);
-    assertEquals(FormStatus.CLOSED, result.status());
+    var error = assertThrows(IllegalStateException.class, () -> service.publish(1L));
+    assertEquals(expectedMessage, error.getMessage());
+    assertEquals(FormStatus.DRAFT, form.getStatus());
   }
 
   @Test
@@ -174,7 +165,14 @@ class FormServiceTest {
   void clonesFormWithFields() {
     Form source = draftForm(1L);
     source.setDescription("Descrição original");
-    addField(source, "Reuniões", FormFieldType.NUMBER);
+    addField(source, "Categoria", FormFieldType.SELECT);
+    FormField field = source.getFields().getFirst();
+    field.setSection("Atividades");
+    field.setKey("category");
+    field.setFinancial(true);
+    field.setValidationRules("{}");
+    field.setDisplayOrder(4);
+    field.setOptions(new ArrayList<>(List.of("A", "B")));
     when(repository.findById(1L)).thenReturn(Optional.of(source));
     saveReturnsArgument();
 
@@ -187,25 +185,8 @@ class FormServiceTest {
     assertEquals(FormStatus.DRAFT, result.status());
     assertEquals(1L, result.clonedFromId());
     assertEquals("Descrição original", result.description());
-    assertEquals(1, result.fields().size());
-    assertEquals("Reuniões", result.fields().get(0).label());
-  }
-
-  @Test
-  void listsAllForms() {
-    Form form = draftForm(1L);
-    when(repository.findAllByOrderByReferenceYearDescIdDesc()).thenReturn(List.of(form));
-    List<FormResponse> result = service.findAll();
-    assertEquals(1, result.size());
-    assertEquals("Relatório Anual 2026", result.get(0).name());
-  }
-
-  @Test
-  void findsFormById() {
-    Form form = draftForm(1L);
-    when(repository.findById(1L)).thenReturn(Optional.of(form));
-    FormResponse result = service.findById(1L);
-    assertEquals(1L, result.id());
+    assertEquals(List.of(new FormFieldResponse(null, "Categoria", FormFieldType.SELECT, true,
+        "Atividades", "category", true, "{}", 4, List.of("A", "B"))), result.fields());
   }
 
   @Test

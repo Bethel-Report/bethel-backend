@@ -1,5 +1,7 @@
 package com.bethelreport.backend.users.services;
 
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -38,8 +40,9 @@ import org.mockito.Mockito;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.security.core.Authentication;
@@ -69,6 +72,11 @@ class UserServiceTest {
     when(authorizationService.isGrandeConselho(authentication)).thenReturn(false);
     when(authorizationService.hasRole(authentication, Role.CONSELHO_DE_BETHEL)).thenReturn(true);
     when(authorizationService.getAuthorizedBethelId(authentication)).thenReturn(10L);
+  }
+
+  @AfterEach
+  void clearSecurityContext() {
+    SecurityContextHolder.clearContext();
   }
 
   @Test
@@ -253,12 +261,21 @@ class UserServiceTest {
     assertEquals("a@example.com", response.email());
   }
 
-  @Test
-  void getUserByIdThrowsWhenNotFound() {
-    when(userRepository.findById(99L)).thenReturn(Optional.empty());
+  @ParameterizedTest
+  @ValueSource(strings = {"read", "activate", "deactivate"})
+  void rejectsOperationsOnMissingUser(String operation) {
+    var error = assertThrows(UserNotFoundException.class, () -> {
+      switch (operation) {
+        case "read" -> userService.getUserById(99L, authentication);
+        case "activate" -> userService.activateUser(99L, authentication);
+        case "deactivate" -> userService.deactivateUser(99L, authentication);
+        default -> org.junit.jupiter.api.Assertions.fail(operation);
+      }
+    });
 
-    assertThrows(UserNotFoundException.class, () -> userService.getUserById(99L, authentication));
+    assertEquals("Usuário não encontrado com id: 99", error.getMessage());
     verify(authorizationService, never()).canManageUsers(authentication, 99L);
+    verify(userRepository, never()).save(any());
   }
 
   @Test
@@ -319,26 +336,16 @@ class UserServiceTest {
   }
 
   @Test
-  void activatesUser() {
-    User user = buildUser(1L, "a@example.com", false);
-    when(userRepository.findById(1L)).thenReturn(Optional.of(user));
-    when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
-
-    UserResponse response = userService.activateUser(1L, authentication);
-
-    assertTrue(response.active());
-  }
-
-  @Test
-  void deactivatesUser() {
+  void deactivatesAndReactivatesUserWithoutReactivatingPermissions() {
     User user = buildUser(1L, "a@example.com", true);
     when(userRepository.findById(1L)).thenReturn(Optional.of(user));
     when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-    UserResponse response = userService.deactivateUser(1L, authentication);
-
-    assertFalse(response.active());
-    Mockito.verify(permissionService).deactivateByUserId(1L);
+    assertFalse(userService.deactivateUser(1L, authentication).active());
+    assertFalse(user.isActive());
+    assertTrue(userService.activateUser(1L, authentication).active());
+    assertTrue(user.isActive());
+    verify(permissionService).deactivateByUserId(1L);
   }
 
   @Test
@@ -401,21 +408,6 @@ class UserServiceTest {
     assertThrows(UserNotFoundException.class, () -> userService.deleteOwnAccount(authentication));
     verify(permissionService, never()).deactivateByUserId(any());
     verify(keycloakUserService, never()).deleteUser(any());
-  }
-
-  @Test
-  void activateThrowsWhenUserNotFound() {
-    when(userRepository.findById(99L)).thenReturn(Optional.empty());
-
-    assertThrows(UserNotFoundException.class, () -> userService.activateUser(99L, authentication));
-  }
-
-  @Test
-  void deactivateThrowsWhenUserNotFound() {
-    when(userRepository.findById(99L)).thenReturn(Optional.empty());
-
-    assertThrows(UserNotFoundException.class,
-        () -> userService.deactivateUser(99L, authentication));
   }
 
   @Test

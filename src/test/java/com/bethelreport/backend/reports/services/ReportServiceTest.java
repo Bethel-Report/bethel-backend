@@ -1,8 +1,10 @@
 package com.bethelreport.backend.reports.services;
 
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -16,6 +18,7 @@ import com.bethelreport.backend.forms.entities.FormFieldType;
 import com.bethelreport.backend.forms.entities.FormStatus;
 import com.bethelreport.backend.forms.repositories.FormRepository;
 import com.bethelreport.backend.permissions.services.AuthorizationService;
+import com.bethelreport.backend.notifications.services.NotificationService;
 import com.bethelreport.backend.reports.dtos.CreateReportRequest;
 import com.bethelreport.backend.reports.dtos.ReopenReportRequest;
 import com.bethelreport.backend.reports.dtos.ReportAnswerRequest;
@@ -34,6 +37,8 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mapstruct.factory.Mappers;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -74,18 +79,27 @@ class ReportServiceTest {
     assertEquals(1L, result.formId());
     assertEquals("Relatório Anual 2026", result.formName());
     assertNotNull(result.createdAt());
+    assertNotNull(result.updatedAt());
     verify(reportRepository).save(any(Report.class));
   }
 
-  @Test
-  void rejectsReportForDraftForm() {
+  @ParameterizedTest
+  @ValueSource(strings = {"draft", "closed", "before opening", "after closing"})
+  void rejectsCreatingReportsOutsidePublishedWindow(String partition) {
+    Form form = publishedForm();
+    switch (partition) {
+      case "draft" -> form.setStatus(FormStatus.DRAFT);
+      case "closed" -> form.setStatus(FormStatus.CLOSED);
+      case "before opening" -> form.setOpeningDate(LocalDate.now().plusDays(1));
+      case "after closing" -> form.setClosingDate(LocalDate.now().minusDays(1));
+      default -> throw new IllegalArgumentException(partition);
+    }
     when(authorizationService.getAuthorizedBethelId(authentication)).thenReturn(10L);
-    Form draft = publishedForm();
-    draft.setStatus(FormStatus.DRAFT);
-    when(formRepository.findById(1L)).thenReturn(Optional.of(draft));
+    when(formRepository.findById(1L)).thenReturn(Optional.of(form));
 
     assertThrows(IllegalStateException.class,
         () -> service.create(new CreateReportRequest(1L), authentication));
+    verify(reportRepository, org.mockito.Mockito.never()).save(any(Report.class));
   }
 
   @Test
@@ -99,7 +113,7 @@ class ReportServiceTest {
   }
 
   @Test
-  void savesAnswersForDraftReport() {
+  void savesAndUpdatesSameAnswerForDraftReport() {
     Report report = draftReport();
     when(reportRepository.findByIdWithAnswers(1L)).thenReturn(Optional.of(report));
     when(authorizationService.canManageBethel(10L, authentication)).thenReturn(true);
@@ -112,28 +126,17 @@ class ReportServiceTest {
     assertEquals("42", result.answers().get(0).value());
     assertEquals(1L, result.answers().get(0).fieldId());
     assertEquals("Reuniões realizadas", result.answers().get(0).fieldLabel());
-  }
+    ReportAnswer persisted = report.getAnswers().getFirst();
+    org.junit.jupiter.api.Assertions.assertSame(report, persisted.getReport());
+    var previousUpdate = LocalDateTime.of(2000, 1, 1, 0, 0);
+    persisted.setUpdatedAt(previousUpdate);
+    var change = new SaveAnswersRequest(List.of(new ReportAnswerRequest(1L, "20")));
+    var updated = service.saveAnswers(1L, change, authentication);
 
-  @Test
-  void updatesExistingAnswer() {
-    Report report = draftReport();
-    ReportAnswer existing = new ReportAnswer();
-    existing.setId(1L);
-    existing.setReport(report);
-    existing.setField(report.getForm().getFields().get(0));
-    existing.setValue("10");
-    existing.setUpdatedAt(LocalDateTime.now());
-    report.getAnswers().add(existing);
-
-    when(reportRepository.findByIdWithAnswers(1L)).thenReturn(Optional.of(report));
-    when(authorizationService.canManageBethel(10L, authentication)).thenReturn(true);
-    saveReturnsArgument();
-
-    SaveAnswersRequest request = new SaveAnswersRequest(List.of(new ReportAnswerRequest(1L, "20")));
-    ReportResponse result = service.saveAnswers(1L, request, authentication);
-
-    assertEquals(1, result.answers().size());
-    assertEquals("20", result.answers().get(0).value());
+    assertEquals(1, updated.answers().size());
+    assertEquals("20", updated.answers().getFirst().value());
+    org.junit.jupiter.api.Assertions.assertSame(persisted, report.getAnswers().getFirst());
+    org.junit.jupiter.api.Assertions.assertNotEquals(previousUpdate, persisted.getUpdatedAt());
   }
 
   @Test
@@ -174,10 +177,15 @@ class ReportServiceTest {
     when(authorizationService.canManageBethel(10L, authentication)).thenReturn(true);
     saveReturnsArgument();
 
+    var notifications = mock(NotificationService.class);
+    service.setNotificationService(notifications);
     ReportResponse result = service.submit(1L, authentication);
 
     assertEquals(ReportStatus.SUBMITTED, result.status());
     assertNotNull(result.submittedAt());
+    assertNotNull(result.updatedAt());
+    org.junit.jupiter.api.Assertions.assertNotEquals(report.getCreatedAt(), result.updatedAt());
+    verify(notifications).notifyReportSubmitted(report);
   }
 
   @Test
@@ -197,11 +205,14 @@ class ReportServiceTest {
     saveReturnsArgument();
 
     LocalDateTime deadline = LocalDateTime.now().plusDays(7);
+    var notifications = mock(NotificationService.class);
+    service.setNotificationService(notifications);
     ReportResponse result = service.reopen(1L, new ReopenReportRequest(deadline));
 
     assertEquals(ReportStatus.REOPENED, result.status());
     assertNotNull(result.reopenedAt());
     assertEquals(deadline, result.reopenDeadline());
+    verify(notifications).notifyReportReopened(report);
   }
 
   @Test
@@ -263,30 +274,24 @@ class ReportServiceTest {
     assertThrows(AccessDeniedException.class, () -> service.findById(1L, authentication));
   }
 
-  @Test
-  void rejectsAnswersWhenNotOwner() {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void rejectsChangingReportWithoutOwnership(boolean submit) {
     Report report = draftReport();
     when(reportRepository.findByIdWithAnswers(1L)).thenReturn(Optional.of(report));
     when(authorizationService.canManageBethel(10L, authentication)).thenReturn(false);
 
-    SaveAnswersRequest request = new SaveAnswersRequest(List.of(new ReportAnswerRequest(1L, "42")));
-    assertThrows(AccessDeniedException.class,
-        () -> service.saveAnswers(1L, request, authentication));
-  }
-
-  @Test
-  void savesAnswersForReopenedReport() {
-    Report report = draftReport();
-    report.setStatus(ReportStatus.REOPENED);
-    report.setReopenDeadline(LocalDateTime.now().plusDays(7));
-    when(reportRepository.findByIdWithAnswers(1L)).thenReturn(Optional.of(report));
-    when(authorizationService.canManageBethel(10L, authentication)).thenReturn(true);
-    saveReturnsArgument();
-
-    SaveAnswersRequest request = new SaveAnswersRequest(List.of(new ReportAnswerRequest(1L, "42")));
-    ReportResponse result = service.saveAnswers(1L, request, authentication);
-
-    assertEquals(1, result.answers().size());
+    var request = new SaveAnswersRequest(List.of(new ReportAnswerRequest(1L, "42")));
+    var error = assertThrows(AccessDeniedException.class, () -> {
+      if (submit) {
+        service.submit(1L, authentication);
+      } else {
+        service.saveAnswers(1L, request, authentication);
+      }
+    });
+    assertEquals("Sem permiss\u00e3o para gerenciar este relat\u00f3rio.", error.getMessage());
+    assertEquals(ReportStatus.DRAFT, report.getStatus());
+    assertTrue(report.getAnswers().isEmpty());
   }
 
   @Test
@@ -299,97 +304,60 @@ class ReportServiceTest {
         () -> service.reopen(1L, new ReopenReportRequest(LocalDateTime.now().minusDays(1))));
   }
 
-  @Test
-  void rejectsNonNumericAnswerForNumberField() {
-    Report report = draftReport();
-    when(reportRepository.findByIdWithAnswers(1L)).thenReturn(Optional.of(report));
-    when(authorizationService.canManageBethel(10L, authentication)).thenReturn(true);
-
+  @ParameterizedTest
+  @CsvSource({"NUMBER, abc", "DATE, 2025-02-29", "BOOLEAN, talvez", "SELECT, D"})
+  void rejectsInvalidAnswerWithoutChangingReport(FormFieldType type, String value) {
+    Report report = reportWithOptionalField(type);
     SaveAnswersRequest request = new SaveAnswersRequest(
-        List.of(new ReportAnswerRequest(1L, "abc")));
+        List.of(new ReportAnswerRequest(2L, value)));
+
     assertThrows(IllegalArgumentException.class,
         () -> service.saveAnswers(1L, request, authentication));
+    assertTrue(report.getAnswers().isEmpty());
   }
 
-  @Test
-  void rejectsInvalidDateAnswer() {
-    Report report = draftReport();
-    addField(report.getForm(), 2L, "Data do evento", FormFieldType.DATE, false);
-    when(reportRepository.findByIdWithAnswers(1L)).thenReturn(Optional.of(report));
-    when(authorizationService.canManageBethel(10L, authentication)).thenReturn(true);
-
+  @ParameterizedTest
+  @CsvSource({"NUMBER, -0.5", "DATE, 2024-02-29", "BOOLEAN, true", "BOOLEAN, FALSE", "SELECT, B"})
+  void preservesValidAnswerInResponse(FormFieldType type, String value) {
+    reportWithOptionalField(type);
+    saveReturnsArgument();
     SaveAnswersRequest request = new SaveAnswersRequest(
-        List.of(new ReportAnswerRequest(2L, "data-invalida")));
-    assertThrows(IllegalArgumentException.class,
-        () -> service.saveAnswers(1L, request, authentication));
+        List.of(new ReportAnswerRequest(2L, value)));
+
+    ReportResponse response = service.saveAnswers(1L, request, authentication);
+
+    assertEquals(1, response.answers().size());
+    assertEquals(2L, response.answers().getFirst().fieldId());
+    assertEquals(value, response.answers().getFirst().value());
   }
 
-  @Test
-  void rejectsInvalidBooleanAnswer() {
+  private Report reportWithOptionalField(FormFieldType type) {
     Report report = draftReport();
-    addField(report.getForm(), 2L, "Ativo", FormFieldType.BOOLEAN, false);
+    addField(report.getForm(), 2L, "Campo opcional", type, false);
+    if (type == FormFieldType.SELECT) {
+      report.getForm().getFields().getLast().setOptions(new ArrayList<>(List.of("A", "B", "C")));
+    }
+    when(reportRepository.findByIdWithAnswers(1L)).thenReturn(Optional.of(report));
+    when(authorizationService.canManageBethel(10L, authentication)).thenReturn(true);
+    return report;
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void rejectsChangesWhenFormIsClosed(boolean manuallyClosed) {
+    Report report = draftReport();
+    if (manuallyClosed) {
+      report.getForm().setStatus(FormStatus.CLOSED);
+    } else {
+      report.getForm().setClosingDate(LocalDate.now().minusDays(1));
+    }
     when(reportRepository.findByIdWithAnswers(1L)).thenReturn(Optional.of(report));
     when(authorizationService.canManageBethel(10L, authentication)).thenReturn(true);
 
-    SaveAnswersRequest request = new SaveAnswersRequest(
-        List.of(new ReportAnswerRequest(2L, "talvez")));
-    assertThrows(IllegalArgumentException.class,
-        () -> service.saveAnswers(1L, request, authentication));
-  }
-
-  @Test
-  void rejectsInvalidSelectAnswer() {
-    Report report = draftReport();
-    FormField selectField = new FormField();
-    selectField.setId(2L);
-    selectField.setForm(report.getForm());
-    selectField.setLabel("Categoria");
-    selectField.setType(FormFieldType.SELECT);
-    selectField.setRequired(false);
-    selectField.setDisplayOrder(2);
-    selectField.setOptions(new ArrayList<>(List.of("A", "B", "C")));
-    report.getForm().getFields().add(selectField);
-
-    when(reportRepository.findByIdWithAnswers(1L)).thenReturn(Optional.of(report));
-    when(authorizationService.canManageBethel(10L, authentication)).thenReturn(true);
-
-    SaveAnswersRequest request = new SaveAnswersRequest(List.of(new ReportAnswerRequest(2L, "D")));
-    assertThrows(IllegalArgumentException.class,
-        () -> service.saveAnswers(1L, request, authentication));
-  }
-
-  @Test
-  void rejectsCreateWhenFormNotYetOpen() {
-    when(authorizationService.getAuthorizedBethelId(authentication)).thenReturn(10L);
-    Form form = publishedForm();
-    form.setOpeningDate(LocalDate.now().plusDays(10));
-    when(formRepository.findById(1L)).thenReturn(Optional.of(form));
-
-    assertThrows(IllegalStateException.class,
-        () -> service.create(new CreateReportRequest(1L), authentication));
-  }
-
-  @Test
-  void rejectsCreateWhenFormAlreadyClosed() {
-    when(authorizationService.getAuthorizedBethelId(authentication)).thenReturn(10L);
-    Form form = publishedForm();
-    form.setClosingDate(LocalDate.now().minusDays(1));
-    when(formRepository.findById(1L)).thenReturn(Optional.of(form));
-
-    assertThrows(IllegalStateException.class,
-        () -> service.create(new CreateReportRequest(1L), authentication));
-  }
-
-  @Test
-  void rejectsSaveAnswersWhenFormAlreadyClosed() {
-    Report report = draftReport();
-    report.getForm().setClosingDate(LocalDate.now().minusDays(1));
-    when(reportRepository.findByIdWithAnswers(1L)).thenReturn(Optional.of(report));
-    when(authorizationService.canManageBethel(10L, authentication)).thenReturn(true);
-
-    SaveAnswersRequest request = new SaveAnswersRequest(List.of(new ReportAnswerRequest(1L, "42")));
+    var request = new SaveAnswersRequest(List.of(new ReportAnswerRequest(1L, "42")));
     assertThrows(IllegalStateException.class,
         () -> service.saveAnswers(1L, request, authentication));
+    assertTrue(report.getAnswers().isEmpty());
   }
 
   @Test
@@ -405,30 +373,7 @@ class ReportServiceTest {
   }
 
   @Test
-  void rejectsCreateWhenFormManuallyClosed() {
-    when(authorizationService.getAuthorizedBethelId(authentication)).thenReturn(10L);
-    Form form = publishedForm();
-    form.setStatus(FormStatus.CLOSED);
-    when(formRepository.findById(1L)).thenReturn(Optional.of(form));
-
-    assertThrows(IllegalStateException.class,
-        () -> service.create(new CreateReportRequest(1L), authentication));
-  }
-
-  @Test
-  void rejectsSaveAnswersWhenFormManuallyClosed() {
-    Report report = draftReport();
-    report.getForm().setStatus(FormStatus.CLOSED);
-    when(reportRepository.findByIdWithAnswers(1L)).thenReturn(Optional.of(report));
-    when(authorizationService.canManageBethel(10L, authentication)).thenReturn(true);
-
-    SaveAnswersRequest request = new SaveAnswersRequest(List.of(new ReportAnswerRequest(1L, "42")));
-    assertThrows(IllegalStateException.class,
-        () -> service.saveAnswers(1L, request, authentication));
-  }
-
-  @Test
-  void allowsSaveAnswersForReopenedReportAfterFormClosed() {
+  void savesAndSubmitsReopenedReportAfterFormClosed() {
     Report report = draftReport();
     report.setStatus(ReportStatus.REOPENED);
     report.setReopenDeadline(LocalDateTime.now().plusDays(7));
@@ -437,32 +382,12 @@ class ReportServiceTest {
     when(authorizationService.canManageBethel(10L, authentication)).thenReturn(true);
     saveReturnsArgument();
 
-    SaveAnswersRequest request = new SaveAnswersRequest(List.of(new ReportAnswerRequest(1L, "42")));
-    ReportResponse result = service.saveAnswers(1L, request, authentication);
-
-    assertEquals(1, result.answers().size());
-  }
-
-  @Test
-  void allowsSubmitForReopenedReportAfterFormClosed() {
-    Report report = draftReport();
-    report.setStatus(ReportStatus.REOPENED);
-    report.setReopenDeadline(LocalDateTime.now().plusDays(7));
-    report.getForm().setClosingDate(LocalDate.now().minusDays(1));
-    ReportAnswer answer = new ReportAnswer();
-    answer.setId(1L);
-    answer.setReport(report);
-    answer.setField(report.getForm().getFields().get(0));
-    answer.setValue("42");
-    report.getAnswers().add(answer);
-
-    when(reportRepository.findByIdWithAnswers(1L)).thenReturn(Optional.of(report));
-    when(authorizationService.canManageBethel(10L, authentication)).thenReturn(true);
-    saveReturnsArgument();
-
-    ReportResponse result = service.submit(1L, authentication);
-
-    assertEquals(ReportStatus.SUBMITTED, result.status());
+    var request = new SaveAnswersRequest(List.of(new ReportAnswerRequest(1L, "42")));
+    ReportResponse saved = service.saveAnswers(1L, request, authentication);
+    assertEquals("42", saved.answers().getFirst().value());
+    ReportResponse submitted = service.submit(1L, authentication);
+    assertEquals(ReportStatus.SUBMITTED, submitted.status());
+    assertEquals("42", submitted.answers().getFirst().value());
   }
 
   @Test
@@ -525,8 +450,8 @@ class ReportServiceTest {
     report.setBethel(bethel());
     report.setForm(publishedForm());
     report.setStatus(ReportStatus.DRAFT);
-    report.setCreatedAt(LocalDateTime.now());
-    report.setUpdatedAt(LocalDateTime.now());
+    report.setCreatedAt(LocalDateTime.of(2000, 1, 1, 0, 0));
+    report.setUpdatedAt(report.getCreatedAt());
     return report;
   }
 

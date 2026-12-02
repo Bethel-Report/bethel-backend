@@ -25,9 +25,9 @@ import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mapstruct.factory.Mappers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -79,33 +79,33 @@ class AdministratorServiceTest {
   }
 
   @Test
-  void createsAdministrativeLink() {
+  void createsMovesAndRemovesAdministrativeLink() {
     when(users.findById(1L)).thenReturn(Optional.of(user));
     when(bethels.findById(10L)).thenReturn(Optional.of(bethel));
-    when(permissions.save(any())).thenAnswer(i -> i.getArgument(0));
+    when(permissions.save(any())).thenAnswer(i -> {
+      Permission saved = i.getArgument(0);
+      saved.setId(2L);
+      return saved;
+    });
     var response = service.create(request());
     assertEquals(1L, response.userId());
     assertEquals(10L, response.bethelId());
     assertEquals(Role.CONSELHO_DE_BETHEL, response.role());
     assertTrue(response.active());
-  }
 
-  @Test
-  void movesAdministrativeLink() {
-    when(permissions.findById(2L)).thenReturn(Optional.of(existing));
+    var saved = org.mockito.ArgumentCaptor.forClass(Permission.class);
+    verify(permissions).save(saved.capture());
+    when(permissions.findById(2L)).thenReturn(Optional.of(saved.getValue()));
     Bethel destination = new Bethel();
     destination.setId(20L);
     when(bethels.findById(20L)).thenReturn(Optional.of(destination));
-    when(permissions.save(any())).thenAnswer(i -> i.getArgument(0));
-    assertEquals(20L,
-        service.update(2L, new UpdatePermissionRequest(Role.CONSELHO_DE_BETHEL, 20L)).bethelId());
-  }
 
-  @Test
-  void removesAdministrativeLink() {
-    when(permissions.findById(2L)).thenReturn(Optional.of(existing));
+    var moved = service.update(2L, new UpdatePermissionRequest(Role.CONSELHO_DE_BETHEL, 20L));
+    assertEquals(2L, moved.id());
+    assertEquals(1L, moved.userId());
+    assertEquals(20L, moved.bethelId());
     service.delete(2L);
-    verify(permissions).delete(existing);
+    verify(permissions).delete(saved.getValue());
   }
 
   @Test

@@ -1,11 +1,12 @@
 package com.bethelreport.backend.users.services;
 
+import org.junit.jupiter.params.provider.CsvSource;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentCaptor.forClass;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -24,18 +25,21 @@ import com.bethelreport.backend.users.repositories.UserRepository;
 import java.time.LocalDate;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.mapstruct.factory.Mappers;
 import org.springframework.security.oauth2.jwt.Jwt;
 
 class AdmissionServiceTest {
   private final UserRepository userRepository = mock(UserRepository.class);
   private final InvitationRepository invitationRepository = mock(InvitationRepository.class);
-  private final UserMapper userMapper = mock(UserMapper.class);
+  private final UserMapper userMapper = Mappers.getMapper(UserMapper.class);
   private final PermissionRepository permissionRepository = mock(PermissionRepository.class);
   private final AdmissionService admissionService = new AdmissionService(userRepository,
       invitationRepository, mock(UserService.class), userMapper, permissionRepository);
 
   @Test
-  void completesAdmissionWithPersistedUserBeforeCreatingPermission() {
+  void completesAdmissionAndLinksPermissionToPersistedIdentity() {
     String email = "invited@example.com";
     Jwt token = Jwt.withTokenValue("test-token").header("alg", "none").subject("identity-id")
         .claim("email", email).claim("email_verified", true).build();
@@ -47,52 +51,42 @@ class AdmissionServiceTest {
     invitation.setBethel(bethel);
     CompleteAdmissionRequest request = new CompleteAdmissionRequest("Nome",
         LocalDate.of(2000, 1, 1), "Fortaleza", "Rua de teste", false, false, true, false);
-    User transientUser = new User();
     User savedUser = new User();
     savedUser.setId(123L);
+    savedUser.setEmail(email);
+    savedUser.setName(request.name());
     when(invitationRepository.findByEmailForUpdate(email)).thenReturn(Optional.of(invitation));
-    when(userMapper.complete(request)).thenReturn(transientUser);
-    when(userRepository.save(transientUser)).thenReturn(savedUser);
-    doAnswer(invocation -> {
-      Permission permission = invocation.getArgument(0);
-      verify(userRepository).save(transientUser);
-      assertSame(savedUser, permission.getUser());
-      assertEquals(Role.MEMBRO_ATIVO, permission.getRole());
-      assertSame(bethel, permission.getBethel());
-      assertTrue(permission.isActive());
-      return permission;
-    }).when(permissionRepository).save(any(Permission.class));
+    when(userRepository.save(any(User.class))).thenReturn(savedUser);
 
-    admissionService.complete(token, request);
+    var response = admissionService.complete(token, request);
 
-    assertEquals(email, transientUser.getEmail());
-    assertEquals("identity-id", transientUser.getKeycloakUserId());
-    verify(permissionRepository).save(any(Permission.class));
+    var user = forClass(User.class);
+    verify(userRepository).save(user.capture());
+    assertEquals(email, user.getValue().getEmail());
+    assertEquals("identity-id", user.getValue().getKeycloakUserId());
+    assertEquals(request.name(), user.getValue().getName());
+    assertEquals(123L, response.id());
+    assertEquals(email, response.email());
+
+    var permission = forClass(Permission.class);
+    verify(permissionRepository).save(permission.capture());
+    assertSame(savedUser, permission.getValue().getUser());
+    assertEquals(Role.MEMBRO_ATIVO, permission.getValue().getRole());
+    assertSame(bethel, permission.getValue().getBethel());
+    assertTrue(permission.getValue().isActive());
     assertEquals(InvitationStatus.ACCEPTED, invitation.getStatus());
     verify(invitationRepository).save(invitation);
-    verify(userMapper).toResponse(savedUser);
   }
 
-  @Test
-  void admitsActiveUserWithVerifiedEmail() {
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void admitsRegisteredUserOnlyWhenActive(boolean active) {
     String email = "user@example.com";
     User user = new User();
-    user.setActive(true);
-
+    user.setActive(active);
     when(userRepository.findByEmailIgnoreCase(email)).thenReturn(Optional.of(user));
 
-    assertTrue(admissionService.admittedUser(jwt(email, true)));
-  }
-
-  @Test
-  void rejectsInactiveUserWithVerifiedEmail() {
-    String email = "user@example.com";
-    User user = new User();
-    user.setActive(false);
-
-    when(userRepository.findByEmailIgnoreCase(email)).thenReturn(Optional.of(user));
-
-    assertFalse(admissionService.admittedUser(jwt(email, true)));
+    assertEquals(active, admissionService.admittedUser(jwt(email, true)));
   }
 
   @Test
@@ -117,22 +111,15 @@ class AdmissionServiceTest {
     assertFalse(admissionService.admittedUser(jwt(email, true)));
   }
 
-  @Test
-  void rejectsUserWithUnverifiedEmail() {
-    assertFalse(admissionService.admittedUser(jwt("user@example.com", false)));
-  }
-
-  @Test
-  void rejectsJwtWithoutEmail() {
-    Jwt jwt = Jwt.withTokenValue("test-token").header("alg", "none").claim("email_verified", true)
-        .build();
-
-    assertFalse(admissionService.admittedUser(jwt));
-  }
-
-  @Test
-  void rejectsJwtWithBlankEmail() {
-    assertFalse(admissionService.admittedUser(jwt("   ", true)));
+  @ParameterizedTest
+  @CsvSource({"user@example.com, false", ", true", "'   ', true"})
+  void rejectsInvalidIdentityClaims(String email, boolean verified) {
+    var builder = Jwt.withTokenValue("test-token").header("alg", "none").claim("email_verified",
+        verified);
+    if (email != null) {
+      builder.claim("email", email);
+    }
+    assertFalse(admissionService.admittedUser(builder.build()));
   }
 
   private Jwt jwt(String email, boolean emailVerified) {

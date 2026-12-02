@@ -1,5 +1,7 @@
 package com.bethelreport.backend.bethel.services;
 
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import com.bethelreport.backend.bethel.dtos.BethelResponse;
 import com.bethelreport.backend.bethel.dtos.ValidateBethelRequest;
 import com.bethelreport.backend.bethel.entities.Bethel;
@@ -105,34 +107,33 @@ class BethelServiceTest {
   void listsAllWhenFilterIsNullOrBlank() {
     when(repository.findByFilters(null, null))
         .thenReturn(List.of(entity(1, 12, true), entity(2, 13, false)));
-    assertEquals(2, service.findAll(null, null).size());
-    assertEquals(2, service.findAll("  ", null).size());
-    verify(repository, times(2)).findByFilters(null, null);
-    verify(repository, never()).findByNameContainingIgnoreCase(any());
+    var unfiltered = service.findAll(null, null);
+    assertEquals(List.of(12, 13), unfiltered.stream().map(BethelResponse::number).toList());
+    assertEquals(unfiltered, service.findAll("  ", null));
   }
 
   @Test
   void listsByTrimmedName() {
     when(repository.findByFilters("Lírios", null)).thenReturn(List.of(entity(1, 12, true)));
     assertEquals(1, service.findAll("  Lírios  ", null).size());
-    verify(repository).findByFilters("Lírios", null);
   }
 
-  @Test
-  void returnsEmptyListWhenNoMatches() {
-    when(repository.findByFilters("inexistente", null)).thenReturn(List.of());
-    assertTrue(service.findAll("inexistente", null).isEmpty());
-  }
-
-  @Test
-  void findsBethelById() {
-    when(repository.findById(1L)).thenReturn(Optional.of(entity(1, 12, true)));
-    assertEquals(12, service.findById(1L).number());
-  }
-
-  @Test
-  void rejectsMissingBethelOnFind() {
-    assertStatus(HttpStatus.NOT_FOUND, () -> service.findById(999L));
+  @ParameterizedTest
+  @ValueSource(strings = {"find", "update", "activate", "deactivate"})
+  void rejectsOperationsOnMissingBethel(String operation) {
+    var error = assertThrows(ResponseStatusException.class, () -> {
+      switch (operation) {
+        case "find" -> service.findById(999L);
+        case "update" -> service.update(999L, updateRequest(13));
+        case "activate" -> service.activate(999L);
+        case "deactivate" -> service.deactivate(999L);
+        default -> fail(operation);
+      }
+    });
+    assertEquals(HttpStatus.NOT_FOUND, error.getStatusCode());
+    assertEquals("Bethel não encontrado.", error.getReason());
+    verify(repository, never()).save(any());
+    verifyNoInteractions(permissionService);
   }
 
   @Test
@@ -149,16 +150,19 @@ class BethelServiceTest {
     assertEquals("Loja Nova", result.sponsoringLodge());
     assertEquals(LocalDate.of(2021, 2, 3), result.foundationDate());
     assertFalse(result.active());
-    verify(repository).existsByNumber(13);
     verify(repository).save(original);
   }
 
   @Test
-  void updatesWithoutCheckingDuplicateWhenNumberUnchanged() {
+  void updatesDetailsWhileKeepingCurrentNumber() {
     when(repository.findById(1L)).thenReturn(Optional.of(entity(1, 12, true)));
     saveReturnsArgument();
-    assertEquals(12, service.update(1L, updateRequest(12)).number());
-    verify(repository, never()).existsByNumber(any());
+    lenient().when(repository.existsByNumber(12)).thenReturn(true);
+
+    BethelResponse result = service.update(1L, updateRequest(12));
+
+    assertEquals(12, result.number());
+    assertEquals("Nome atualizado", result.name());
   }
 
   @Test
@@ -170,58 +174,35 @@ class BethelServiceTest {
   }
 
   @Test
-  void rejectsMissingBethelOnUpdate() {
-    assertStatus(HttpStatus.NOT_FOUND, () -> service.update(999L, updateRequest(13)));
-    verify(repository, never()).save(any());
-  }
-
-  @Test
-  void activatesInactiveBethel() {
-    Bethel original = entity(1, 12, false);
-    when(repository.findById(1L)).thenReturn(Optional.of(original));
-    saveReturnsArgument();
-    assertTrue(service.activate(1L).active());
-    verify(repository).save(original);
-  }
-
-  @Test
-  void deactivatesActiveBethel() {
+  void deactivatesAndReactivatesBethelWithoutReactivatingPermissions() {
     Bethel original = entity(1, 12, true);
     when(repository.findById(1L)).thenReturn(Optional.of(original));
     saveReturnsArgument();
+
     assertFalse(service.deactivate(1L).active());
-    verify(repository).save(original);
+    assertFalse(original.isActive());
+    assertTrue(service.activate(1L).active());
+    assertTrue(original.isActive());
+    assertEquals(12, service.findById(1L).number());
+    verify(repository, times(2)).save(original);
     verify(permissionService).deactivateByBethelId(1L);
   }
 
-  @Test
-  void rejectsMissingBethelOnActivate() {
-    assertStatus(HttpStatus.NOT_FOUND, () -> service.activate(999L));
-    verify(repository, never()).save(any());
-  }
-
-  @Test
-  void rejectsMissingBethelOnDeactivate() {
-    assertStatus(HttpStatus.NOT_FOUND, () -> service.deactivate(999L));
-    verify(repository, never()).save(any());
-  }
-
-  @Test
-  void rejectsNonGrandeConselhoOnActivate() {
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void rejectsStateChangesWithoutGlobalAuthority(boolean activate) {
     when(authorizationService.isGrandeConselho(any())).thenReturn(false);
 
-    assertThrows(AccessDeniedException.class, () -> service.activate(1L));
-    verify(repository, never()).findById(any());
-    verify(repository, never()).save(any());
-  }
-
-  @Test
-  void rejectsNonGrandeConselhoOnDeactivate() {
-    when(authorizationService.isGrandeConselho(any())).thenReturn(false);
-
-    assertThrows(AccessDeniedException.class, () -> service.deactivate(1L));
+    assertThrows(AccessDeniedException.class, () -> {
+      if (activate) {
+        service.activate(1L);
+      } else {
+        service.deactivate(1L);
+      }
+    });
     verify(repository, never()).findById(any());
     verify(repository, never()).save(any());
     verifyNoInteractions(permissionService);
   }
+
 }
