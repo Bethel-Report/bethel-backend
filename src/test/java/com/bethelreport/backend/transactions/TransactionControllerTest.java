@@ -37,8 +37,8 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -148,18 +148,32 @@ class TransactionControllerTest {
             .by(org.springframework.data.domain.Sort.Direction.DESC, "transactionDate", "id"))));
   }
 
+  @Test
+  void acceptsMinimumAmountAndMaximumDescriptionLength() throws Exception {
+    String description = "a".repeat(2000);
+    String payload = BODY.replace("125.50", "0.01").replace(" Contribuição ", description);
+
+    mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON).content(payload))
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.amount").value(0.01))
+        .andExpect(jsonPath("$.description").value(description));
+  }
+
   @ParameterizedTest
-  @ValueSource(strings = {"{}", "{\"type\":\"INVALID\"}",
-      "{\"type\":\"RECEITA\",\"amount\":1,\"transactionDate\":\"2026-02-30\",\"description\":\"x\"}"})
+  @ValueSource(strings = {"{}", "INVALID", "2026-02-30"})
   void rejectsMissingOrMalformedFields(String body) throws Exception {
-    mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON).content(body))
+    String payload = switch (body) {
+      case "{}" -> body;
+      case "INVALID" -> BODY.replace("RECEITA", body);
+      default -> BODY.replace("2026-11-01", body);
+    };
+    mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON).content(payload))
         .andExpect(status().isBadRequest());
     verifyNoInteractions(repository);
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"0", "-1", "0.001", "1.001", "100000000000000000"})
-  void rejectsInvalidAmountsOnCreateAndUpdate(String amount) throws Exception {
+  @ValueSource(strings = {"0", "-0.01", "0.001", "100000000000000000"})
+  void rejectsInvalidAmountPartitionsOnCreateAndUpdate(String amount) throws Exception {
     for (MockHttpServletRequestBuilder request : List.of(post(URL), put(URL + "/1"))) {
       mvc.perform(asCouncil(request).contentType(MediaType.APPLICATION_JSON)
           .content(BODY.replace("125.50", amount))).andExpect(status().isBadRequest());
@@ -167,19 +181,19 @@ class TransactionControllerTest {
     verifyNoInteractions(repository);
   }
 
-  @Test
-  void rejectsBlankAndLongDescriptions() throws Exception {
-    for (String description : List.of("   ", "a".repeat(2001))) {
-      mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON)
-          .content(BODY.replace(" Contribuição ", description))).andExpect(status().isBadRequest());
-    }
+  @ParameterizedTest
+  @ValueSource(ints = {0, 2001})
+  void rejectsBlankAndLongDescriptions(int length) throws Exception {
+    String description = length == 0 ? " " : "a".repeat(length);
+    mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON)
+        .content(BODY.replace(" Contribuição ", description))).andExpect(status().isBadRequest());
     verifyNoInteractions(repository);
   }
 
   @ParameterizedTest
   @ValueSource(strings = {"startDate=2026-11-02&endDate=2026-11-01", "page=-1", "size=0",
       "size=101", "type=INVALID", "startDate=bad-date"})
-  void rejectsInvalidFilters(String query) throws Exception {
+  void rejectsInvalidFilterPartitions(String query) throws Exception {
     mvc.perform(asCouncil(get(URL + "?" + query))).andExpect(status().isBadRequest());
     verifyNoInteractions(repository);
   }

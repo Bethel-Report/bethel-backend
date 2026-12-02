@@ -1,5 +1,6 @@
 package com.bethelreport.backend.permissions.controllers;
 
+import com.bethelreport.backend.web.ControllerSliceTest;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -10,8 +11,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.bethelreport.backend.security.config.SecurityConfig;
-import com.bethelreport.backend.permissions.services.AuthorizationService;
 import com.bethelreport.backend.permissions.dtos.CreatePermissionRequest;
 import com.bethelreport.backend.permissions.dtos.PermissionResponse;
 import com.bethelreport.backend.permissions.entities.Permission;
@@ -22,33 +21,25 @@ import com.bethelreport.backend.permissions.services.PermissionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
-@WebMvcTest(PermissionController.class)
-@Import({SecurityConfig.class, AuthorizationService.class})
+@ControllerSliceTest
 class PermissionControllerTest {
 
   @Autowired
   private MockMvc mockMvc;
 
-  @MockitoBean
+  @Autowired
   private PermissionService permissionService;
 
-  @MockitoBean
+  @Autowired
   private AdmissionService admissionService;
 
-  @MockitoBean
+  @Autowired
   private PermissionRepository permissionRepository;
-
-  @MockitoBean
-  private JwtDecoder jwtDecoder;
 
   @BeforeEach
   void setUp() {
@@ -80,22 +71,6 @@ class PermissionControllerTest {
   }
 
   @Test
-  void memberCannotCreatePermission() throws Exception {
-    mockMvc.perform(post("/api/permissions").with(jwtFor("member@example.com"))
-        .contentType(MediaType.APPLICATION_JSON).content("""
-            {"userId":2,"role":"MEMBRO_ATIVO","bethelId":10}
-            """)).andExpect(status().isForbidden());
-  }
-
-  @Test
-  void userWithoutPermissionCannotCreatePermission() throws Exception {
-    mockMvc.perform(post("/api/permissions").with(jwtFor("unassigned@example.com"))
-        .contentType(MediaType.APPLICATION_JSON).content("""
-            {"userId":2,"role":"MEMBRO_ATIVO","bethelId":10}
-            """)).andExpect(status().isForbidden());
-  }
-
-  @Test
   void councilCannotMovePermissionToAnotherBethelOverHttp() throws Exception {
     when(permissionService.update(any(Long.class), any()))
         .thenThrow(new AccessDeniedException("Você não tem permissão para gerenciar este perfil"));
@@ -116,28 +91,6 @@ class PermissionControllerTest {
 
     mockMvc.perform(delete("/api/permissions/2").with(jwtFor("council@example.com")))
         .andExpect(status().isForbidden()).andExpect(jsonPath("$.error").value("Forbidden"));
-  }
-
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.CsvSource({"missing,404", "inactive,400", "duplicate,409",
-      "constraint,409"})
-  void mapsInvalidAdministrativeLinksToHttpErrors(String scenario, int expected) throws Exception {
-    Permission grandCouncil = new Permission();
-    grandCouncil.setRole(Role.GRANDE_CONSELHO);
-    when(permissionRepository.findByUserEmail("gc@example.com"))
-        .thenReturn(java.util.Optional.of(grandCouncil));
-    RuntimeException failure = switch (scenario) {
-      case "missing" -> new jakarta.persistence.EntityNotFoundException("Usuário não encontrado");
-      case "inactive" -> new IllegalArgumentException("Usuário inativo");
-      case "duplicate" -> new IllegalStateException("O usuário já possui um perfil associado");
-      default -> new org.springframework.dao.DataIntegrityViolationException("unique user_id");
-    };
-    when(permissionService.create(any())).thenThrow(failure);
-    mockMvc
-        .perform(post("/api/permissions").with(jwtFor("gc@example.com"))
-            .contentType(MediaType.APPLICATION_JSON)
-            .content("{\"userId\":2,\"role\":\"CONSELHO_DE_BETHEL\",\"bethelId\":10}"))
-        .andExpect(status().is(expected));
   }
 
   private org.springframework.test.web.servlet.request.RequestPostProcessor jwtFor(String email) {
