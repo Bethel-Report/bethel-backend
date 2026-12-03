@@ -20,6 +20,7 @@ import com.bethelreport.backend.invitations.entities.Invitation;
 import com.bethelreport.backend.invitations.entities.InvitationStatus;
 import com.bethelreport.backend.invitations.repositories.InvitationRepository;
 import com.bethelreport.backend.keycloak.services.KeycloakUserService;
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.permissions.entities.Permission;
 import com.bethelreport.backend.permissions.entities.Role;
 import com.bethelreport.backend.permissions.repositories.PermissionRepository;
@@ -40,6 +41,8 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.security.core.Authentication;
@@ -204,42 +207,48 @@ class UserServiceTest {
   @Test
   void councilFiltersUsersOnlyWithinAuthorizedBethel() {
     User user = buildUser(1L, "a@example.com", true);
-    when(userRepository.searchUsers("a@example.com", 10L, true, Role.MEMBRO_ATIVO))
-        .thenReturn(List.of(user));
+    when(userRepository.searchUsers("a@example.com", 10L, true, Role.MEMBRO_ATIVO,
+        Pagination.request(0, 20)))
+        .thenReturn(new PageImpl<>(List.of(user), Pagination.request(0, 20), 1));
 
     UserFilters filters = new UserFilters(" a@example.com ", 99L, true, Role.MEMBRO_ATIVO);
-    List<UserResponse> result = userService.listUsers(filters);
+    Page<UserResponse> result = userService.listUsers(filters, Pagination.request(0, 20));
 
-    assertEquals(1, result.size());
-    assertEquals("a@example.com", result.getFirst().email());
-    verify(userRepository).searchUsers("a@example.com", 10L, true, Role.MEMBRO_ATIVO);
+    assertEquals(1, result.getNumberOfElements());
+    assertEquals("a@example.com", result.getContent().getFirst().email());
+    verify(userRepository).searchUsers("a@example.com", 10L, true, Role.MEMBRO_ATIVO,
+        Pagination.request(0, 20));
   }
 
   @Test
   void grandCouncilCanApplyFiltersAcrossAllBethels() {
     when(authorizationService.isGrandeConselho(authentication)).thenReturn(true);
     User user = buildUser(1L, "gc@example.com", false);
-    when(userRepository.searchUsers("gc@example.com", 20L, false, Role.CONSELHO_DE_BETHEL))
-        .thenReturn(List.of(user));
+    when(userRepository.searchUsers("gc@example.com", 20L, false, Role.CONSELHO_DE_BETHEL,
+        Pagination.request(0, 20)))
+        .thenReturn(new PageImpl<>(List.of(user), Pagination.request(0, 20), 1));
 
-    List<UserResponse> result = userService
-        .listUsers(new UserFilters("gc@example.com", 20L, false, Role.CONSELHO_DE_BETHEL));
+    Page<UserResponse> result = userService.listUsers(
+        new UserFilters("gc@example.com", 20L, false, Role.CONSELHO_DE_BETHEL),
+        Pagination.request(0, 20));
 
-    assertEquals(1, result.size());
-    assertEquals("gc@example.com", result.getFirst().email());
-    verify(userRepository).searchUsers("gc@example.com", 20L, false, Role.CONSELHO_DE_BETHEL);
+    assertEquals(1, result.getNumberOfElements());
+    assertEquals("gc@example.com", result.getContent().getFirst().email());
+    verify(userRepository).searchUsers("gc@example.com", 20L, false, Role.CONSELHO_DE_BETHEL,
+        Pagination.request(0, 20));
   }
 
   @Test
   void grandCouncilCanListUsersWithoutBethelScope() {
     when(authorizationService.isGrandeConselho(authentication)).thenReturn(true);
     User user = buildUser(1L, "any@example.com", true);
-    when(userRepository.searchUsers(null, null, null, null)).thenReturn(List.of(user));
+    when(userRepository.searchUsers(null, null, null, null, Pagination.request(0, 20)))
+        .thenReturn(new PageImpl<>(List.of(user), Pagination.request(0, 20), 1));
 
-    List<UserResponse> result = userService.listUsers(null);
+    Page<UserResponse> result = userService.listUsers(null, Pagination.request(0, 20));
 
-    assertEquals(1, result.size());
-    verify(userRepository).searchUsers(null, null, null, null);
+    assertEquals(1, result.getNumberOfElements());
+    verify(userRepository).searchUsers(null, null, null, null, Pagination.request(0, 20));
   }
 
   @Test

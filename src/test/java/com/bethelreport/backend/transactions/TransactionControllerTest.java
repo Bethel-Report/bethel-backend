@@ -22,10 +22,12 @@ import com.bethelreport.backend.permissions.repositories.PermissionRepository;
 import com.bethelreport.backend.permissions.services.AuthorizationService;
 import com.bethelreport.backend.security.config.SecurityConfig;
 import com.bethelreport.backend.transactions.controllers.TransactionController;
+import com.bethelreport.backend.transactions.controllers.TransactionOverviewController;
 import com.bethelreport.backend.transactions.entities.FinancialTransaction;
 import com.bethelreport.backend.transactions.entities.TransactionType;
 import com.bethelreport.backend.transactions.mappers.TransactionMapperImpl;
 import com.bethelreport.backend.transactions.repositories.TransactionRepository;
+import com.bethelreport.backend.transactions.repositories.TransactionTotals;
 import com.bethelreport.backend.transactions.services.TransactionService;
 import com.bethelreport.backend.users.entities.User;
 import com.bethelreport.backend.users.repositories.UserRepository;
@@ -51,11 +53,12 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-@WebMvcTest(TransactionController.class)
+@WebMvcTest({TransactionController.class, TransactionOverviewController.class})
 @Import({SecurityConfig.class, AuthorizationService.class, TransactionService.class,
     TransactionMapperImpl.class})
 class TransactionControllerTest {
   private static final String URL = "/api/bethels/10/transactions";
+  private static final String OVERVIEW_URL = "/api/transactions/overview";
   private static final String BODY = """
       {"type":"RECEITA","amount":125.50,"transactionDate":"2026-11-01",
        "description":" Contribuição "}
@@ -116,6 +119,47 @@ class TransactionControllerTest {
   }
 
   @Test
+  void overviewReturnsFilteredTotalsAndPaginatedTransactions() throws Exception {
+    Permission permission = new Permission();
+    permission.setActive(true);
+    permission.setRole(Role.GRANDE_CONSELHO);
+    when(permissions.findByUserEmail("council@test.com")).thenReturn(Optional.of(permission));
+    LocalDate date = LocalDate.of(2026, 11, 1);
+    when(repository.sumByFilters(null, TransactionType.RECEITA, date, date))
+        .thenReturn(new TransactionTotals(new BigDecimal("376.50"), BigDecimal.ZERO));
+    when(repository.findAll(any(Specification.class), any(Pageable.class)))
+        .thenAnswer(call -> new PageImpl<>(List.of(entity), call.<Pageable>getArgument(1), 3));
+
+    mvc.perform(
+        asCouncil(get(OVERVIEW_URL)).param("type", "RECEITA").param("startDate", "2026-11-01")
+            .param("endDate", "2026-11-01").param("page", "1").param("size", "1"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.totalIncome").value(376.50))
+        .andExpect(jsonPath("$.totalExpenses").value(0))
+        .andExpect(jsonPath("$.content[0].bethelId").value(10))
+        .andExpect(jsonPath("$.number").value(1)).andExpect(jsonPath("$.size").value(1))
+        .andExpect(jsonPath("$.totalElements").value(3))
+        .andExpect(jsonPath("$.totalPages").value(3));
+
+    mvc.perform(asCouncil(get(OVERVIEW_URL)).param("startDate", "2026-11-02").param("endDate",
+        "2026-11-01")).andExpect(status().isBadRequest());
+    mvc.perform(asCouncil(get(OVERVIEW_URL)).param("size", "101"))
+        .andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void overviewRequiresActiveGrandeConselhoPermission() throws Exception {
+    mvc.perform(get(OVERVIEW_URL)).andExpect(status().isUnauthorized());
+    mvc.perform(asCouncil(get(OVERVIEW_URL))).andExpect(status().isForbidden());
+
+    Permission inactive = new Permission();
+    inactive.setRole(Role.GRANDE_CONSELHO);
+    inactive.setActive(false);
+    when(permissions.findByUserEmail("council@test.com")).thenReturn(Optional.of(inactive));
+    mvc.perform(asCouncil(get(OVERVIEW_URL))).andExpect(status().isForbidden());
+    verifyNoInteractions(repository);
+  }
+
+  @Test
   void createsWithBethelAndAuthenticatedAuthor() throws Exception {
     mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON).content(BODY))
         .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(1))
@@ -137,12 +181,17 @@ class TransactionControllerTest {
 
   @Test
   void listsWithPaginationAndFilters() throws Exception {
+    LocalDate date = LocalDate.of(2026, 11, 1);
+    when(repository.sumByFilters(10L, TransactionType.RECEITA, date, date))
+        .thenReturn(new TransactionTotals(new BigDecimal("125.50"), BigDecimal.ZERO));
     when(repository.findAll(any(Specification.class), any(Pageable.class)))
         .thenReturn(new PageImpl<>(List.of(entity)));
     mvc.perform(asCouncil(get(URL)).param("type", "RECEITA").param("startDate", "2026-11-01")
         .param("endDate", "2026-11-01")).andExpect(status().isOk())
         .andExpect(jsonPath("$.content[0].id").value(1))
-        .andExpect(jsonPath("$.totalElements").value(1));
+        .andExpect(jsonPath("$.totalElements").value(1))
+        .andExpect(jsonPath("$.totalIncome").value(125.50))
+        .andExpect(jsonPath("$.totalExpenses").value(0));
     verify(repository).findAll(any(Specification.class), eq(
         org.springframework.data.domain.PageRequest.of(0, 20, org.springframework.data.domain.Sort
             .by(org.springframework.data.domain.Sort.Direction.DESC, "transactionDate", "id"))));

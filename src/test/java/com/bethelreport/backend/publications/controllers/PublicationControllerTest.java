@@ -40,6 +40,7 @@ import com.bethelreport.backend.storage.StorageCleanup;
 import com.bethelreport.backend.storage.StorageDeletionQueue;
 import com.bethelreport.backend.storage.UploadPolicy;
 import com.bethelreport.backend.users.entities.User;
+import com.bethelreport.backend.users.repositories.UserRepository;
 import com.bethelreport.backend.users.services.AdmissionService;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -85,6 +86,8 @@ class PublicationControllerTest {
   private PermissionRepository permissions;
   @MockitoBean
   private BethelRepository bethels;
+  @MockitoBean
+  private UserRepository users;
   @MockitoBean
   private MinioStorage storage;
   @MockitoBean
@@ -187,6 +190,53 @@ class PublicationControllerTest {
   }
 
   @Test
+  void onlyGrandeConselhoCanCreateStatewideActivity() throws Exception {
+    var body = activity();
+    body.remove("bethelId");
+    body.remove("targetBethelIds");
+    body.put("audience", "ALL_BETHELS");
+    mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
+        .content(mapper.writeValueAsString(body))).andExpect(status().isForbidden());
+
+    actor.setRole(Role.GRANDE_CONSELHO);
+    actor.setBethel(null);
+    mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
+        .content(mapper.writeValueAsString(body))).andExpect(status().isCreated())
+        .andExpect(jsonPath("$.type").value("ACTIVITY"))
+        .andExpect(jsonPath("$.audience").value("ALL_BETHELS"))
+        .andExpect(jsonPath("$.activityDate").value(body.get("activityDate")));
+
+    body.remove("activityDate");
+    mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
+        .content(mapper.writeValueAsString(body))).andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void activityAllowsSelectedBethelsForGrandeConselhoAndRejectsUserTargets() throws Exception {
+    Bethel other = new Bethel();
+    other.setId(20L);
+    when(bethels.findById(20L)).thenReturn(Optional.of(other));
+
+    var body = activity();
+    body.remove("bethelId");
+    body.put("targetBethelIds", List.of(10, 20));
+    mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
+        .content(mapper.writeValueAsString(body))).andExpect(status().isForbidden());
+
+    actor.setRole(Role.GRANDE_CONSELHO);
+    actor.setBethel(null);
+    mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
+        .content(mapper.writeValueAsString(body))).andExpect(status().isCreated())
+        .andExpect(jsonPath("$.audience").value("BETHELS"));
+
+    body.put("audience", "USERS");
+    body.remove("targetBethelIds");
+    body.put("targetUserIds", List.of(7));
+    mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
+        .content(mapper.writeValueAsString(body))).andExpect(status().isBadRequest());
+  }
+
+  @Test
   void grandeConselhoCanTargetAllBethelsMultipleBethelsOrSpecificUsers() throws Exception {
     actor.setRole(Role.GRANDE_CONSELHO);
     Bethel other = new Bethel();
@@ -249,7 +299,9 @@ class PublicationControllerTest {
   void nonAdministrativeMembersCanReadButCannotCreateEditDeleteOrUpload() throws Exception {
     for (Role role : List.of(Role.MEMBRO_ATIVO, Role.MEMBRO_DE_MAIORIDADE)) {
       actor.setRole(role);
-      mvc.perform(get("/api/publications/1").with(token())).andExpect(status().isOk());
+      mvc.perform(get("/api/publications/1").with(token())).andExpect(status().isOk())
+          .andExpect(jsonPath("$.targetBethelIds").doesNotExist())
+          .andExpect(jsonPath("$.targetUserIds").doesNotExist());
       mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
           .content(mapper.writeValueAsString(activity()))).andExpect(status().isForbidden());
       mvc.perform(put("/api/publications/1").with(token()).contentType(MediaType.APPLICATION_JSON)
@@ -295,10 +347,20 @@ class PublicationControllerTest {
     publication.setType(PublicationType.GUIDANCE);
     publication.setActivityDate(null);
     publication.setBethel(null);
-    mvc.perform(get("/api/publications/1").with(token())).andExpect(status().isOk());
+    publication.setAudience(PublicationAudience.USERS);
+    publication.setTargetBethelIds(Set.of());
+    publication.setTargetUserIds(Set.of(7L));
+    when(users.findAllById(Set.of(7L))).thenReturn(List.of(actor.getUser()));
+    mvc.perform(get("/api/publications/1").with(token())).andExpect(status().isOk())
+        .andExpect(jsonPath("$.targetBethelIds").doesNotExist())
+        .andExpect(jsonPath("$.targetUserIds").doesNotExist());
+    verify(users, never()).findAllById(any());
     mvc.perform(get("/api/publications/1?management=true").with(token()))
         .andExpect(status().isForbidden());
     mvc.perform(delete("/api/publications/1").with(token())).andExpect(status().isForbidden());
+    actor.setRole(Role.GRANDE_CONSELHO);
+    mvc.perform(get("/api/publications/1?management=true").with(token())).andExpect(status().isOk())
+        .andExpect(jsonPath("$.targetUserIds[0].id").value(7));
   }
 
   @Test
@@ -334,14 +396,13 @@ class PublicationControllerTest {
 
   @Test
   void feedSupportsBothChronologicalOrdersAndBoundsPagination() throws Exception {
-    when(
-        publications.findFeed(anyBoolean(), anyBoolean(), any(), any(), any(), any(), any(), any()))
-        .thenReturn(new PageImpl<>(List.of(publication)));
+    when(publications.findFeed(anyBoolean(), anyBoolean(), any(), any(), any(), any(), any(), any(),
+        any())).thenReturn(new PageImpl<>(List.of(publication)));
     for (String order : List.of("ASC", "DESC")) {
       mvc.perform(get("/api/publications?order=" + order + "&page=1&size=5").with(token()))
           .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id").value(1));
       verify(publications)
-          .findFeed(eq(false), eq(false), eq(10L), eq(7L), any(), isNull(), isNull(),
+          .findFeed(eq(false), eq(false), eq(10L), eq(7L), any(), isNull(), isNull(), isNull(),
               org.mockito.ArgumentMatchers.argThat((Pageable page) -> page.getPageNumber() == 1
                   && page.getPageSize() == 5
                   && page.getSort().getOrderFor("timelineAt").getDirection().name().equals(order)));
@@ -350,10 +411,11 @@ class PublicationControllerTest {
       mvc.perform(get("/api/publications?" + query).with(token()))
           .andExpect(status().isBadRequest());
     }
-    mvc.perform(get("/api/publications?type=ANNOUNCEMENT").with(token()))
+    mvc.perform(
+        get("/api/publications?type=ANNOUNCEMENT").param("title", "  Aviso  ").with(token()))
         .andExpect(status().isOk());
     verify(publications).findFeed(eq(false), eq(false), eq(10L), eq(7L), any(), isNull(),
-        eq(PublicationType.ANNOUNCEMENT), any());
+        eq(PublicationType.ANNOUNCEMENT), eq("Aviso"), any());
     actor.setRole(Role.MEMBRO_ATIVO);
     mvc.perform(get("/api/publications?management=true").with(token()))
         .andExpect(status().isForbidden());
@@ -401,16 +463,18 @@ class PublicationControllerTest {
   }
 
   @Test
-  void responsesNeverExposeDistributionTargets() throws Exception {
-    when(
-        publications.findFeed(anyBoolean(), anyBoolean(), any(), any(), any(), any(), any(), any()))
-        .thenReturn(new PageImpl<>(List.of(publication)));
+  void onlyDetailReturnsDistributionTargetsWithNames() throws Exception {
+    bethel.setName("Bethel 10");
+    when(bethels.findAllById(Set.of(10L))).thenReturn(List.of(bethel));
+    when(publications.findFeed(anyBoolean(), anyBoolean(), any(), any(), any(), any(), any(), any(),
+        any())).thenReturn(new PageImpl<>(List.of(publication)));
     for (boolean management : List.of(false, true)) {
       mvc.perform(get("/api/publications/1?management=" + management).with(token()))
           .andExpect(status().isOk()).andExpect(jsonPath("$.authorId").value(7))
           .andExpect(jsonPath("$.bethelId").value(10))
-          .andExpect(jsonPath("$.targetBethelIds").doesNotExist())
-          .andExpect(jsonPath("$.targetUserIds").doesNotExist());
+          .andExpect(jsonPath("$.targetBethelIds[0].id").value(10))
+          .andExpect(jsonPath("$.targetBethelIds[0].name").value("Bethel 10"))
+          .andExpect(jsonPath("$.targetUserIds").isEmpty());
       mvc.perform(get("/api/publications?management=" + management).with(token()))
           .andExpect(status().isOk())
           .andExpect(jsonPath("$.content[0].targetBethelIds").doesNotExist())
@@ -420,6 +484,17 @@ class PublicationControllerTest {
         .content(mapper.writeValueAsString(activity()))).andExpect(status().isOk())
         .andExpect(jsonPath("$.targetBethelIds").doesNotExist())
         .andExpect(jsonPath("$.targetUserIds").doesNotExist());
+
+    publication.setType(PublicationType.ANNOUNCEMENT);
+    publication.setAudience(PublicationAudience.USERS);
+    publication.setTargetBethelIds(Set.of());
+    publication.setTargetUserIds(Set.of(7L));
+    actor.getUser().setName("Usuário selecionado");
+    when(users.findAllById(Set.of(7L))).thenReturn(List.of(actor.getUser()));
+    mvc.perform(get("/api/publications/1").with(token())).andExpect(status().isOk())
+        .andExpect(jsonPath("$.targetBethelIds").isEmpty())
+        .andExpect(jsonPath("$.targetUserIds[0].id").value(7))
+        .andExpect(jsonPath("$.targetUserIds[0].name").value("Usuário selecionado"));
   }
 
   @Test
@@ -446,7 +521,7 @@ class PublicationControllerTest {
     verify(storage, never()).download(any());
     verify(storage, never()).upload(any(), any(), org.mockito.ArgumentMatchers.anyLong(), any());
     verify(publications, never()).findFeed(anyBoolean(), anyBoolean(), any(), any(), any(), any(),
-        any(), any());
+        any(), any(), any());
   }
 
   @Test

@@ -6,11 +6,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.bethelreport.backend.bethel.entities.Bethel;
 import com.bethelreport.backend.bethel.repositories.BethelRepository;
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.permissions.entities.Permission;
 import com.bethelreport.backend.permissions.entities.Role;
 import com.bethelreport.backend.permissions.repositories.PermissionRepository;
 import com.bethelreport.backend.users.entities.User;
 import com.bethelreport.backend.users.repositories.UserRepository;
+import jakarta.persistence.EntityManager;
 import java.time.LocalDate;
 import java.util.Set;
 import java.util.UUID;
@@ -46,6 +48,7 @@ class UserRepositoryTest {
   void seedAuditSystemActor() {
     AuditTestFixtures.ensureSystemActor(userRepository);
   }
+  private EntityManager entityManager;
 
   @Test
   @Transactional
@@ -53,6 +56,13 @@ class UserRepositoryTest {
     String suffix = UUID.randomUUID().toString();
     Bethel firstBethel = bethelRepository.save(createBethel(101, suffix));
     Bethel secondBethel = bethelRepository.save(createBethel(102, suffix));
+
+    userRepository.saveAndFlush(createUser("Fixture", UUID.randomUUID().toString(), true));
+    entityManager.createNativeQuery("""
+        INSERT INTO users (id, email, name, birthday, city, address)
+        VALUES (1, :email, 'Usuário reservado', DATE '2000-01-01', 'Fortaleza', 'Rua de teste')
+        ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email
+        """).setParameter("email", "reserved." + suffix + "@example.com").executeUpdate();
 
     User activeCouncil = userRepository.save(createUser("Council", suffix, true));
     createPermission(activeCouncil, firstBethel, Role.CONSELHO_DE_BETHEL);
@@ -65,14 +75,20 @@ class UserRepositoryTest {
 
     User withoutPermission = userRepository.save(createUser("No Permission", suffix, true));
 
+    var firstPage = userRepository.searchUsers(suffix, null, null, null, Pagination.request(0, 1));
+    assertEquals(activeCouncil.getId(), firstPage.getContent().getFirst().getId());
+    assertEquals(4, firstPage.getTotalElements());
+    assertEquals(4, firstPage.getTotalPages());
+
     assertEquals(Set.of(activeCouncil.getId(), inactiveMember.getId()),
-        userRepository.searchUsers(null, firstBethel.getId(), null, null).stream().map(User::getId)
-            .collect(Collectors.toSet()));
+        userRepository.searchUsers(null, firstBethel.getId(), null, null, Pagination.request(0, 20))
+            .stream().map(User::getId).collect(Collectors.toSet()));
     assertEquals(Set.of(inactiveMember.getId()),
-        userRepository.searchUsers("needle", null, false, Role.MEMBRO_ATIVO).stream()
-            .map(User::getId).collect(Collectors.toSet()));
-    assertTrue(userRepository.searchUsers(null, null, null, null).stream().map(User::getId).toList()
-        .contains(withoutPermission.getId()));
+        userRepository
+            .searchUsers("needle", null, false, Role.MEMBRO_ATIVO, Pagination.request(0, 20))
+            .stream().map(User::getId).collect(Collectors.toSet()));
+    assertTrue(userRepository.searchUsers(null, null, null, null, Pagination.request(0, 20))
+        .stream().map(User::getId).toList().contains(withoutPermission.getId()));
   }
 
   @Test

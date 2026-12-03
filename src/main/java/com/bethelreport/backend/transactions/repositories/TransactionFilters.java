@@ -16,7 +16,9 @@ public final class TransactionFilters {
       LocalDate startDate, LocalDate endDate) {
     return (root, query, builder) -> {
       List<Predicate> predicates = new ArrayList<>();
-      predicates.add(builder.equal(root.get("bethel").get("id"), bethelId));
+      if (bethelId != null) {
+        predicates.add(builder.equal(root.get("bethel").get("id"), bethelId));
+      }
       if (type != null) {
         predicates.add(builder.equal(root.get("type"), type));
       }

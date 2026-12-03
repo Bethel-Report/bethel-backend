@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.security.config.SecurityConfig;
 import com.bethelreport.backend.permissions.services.AuthorizationService;
 import com.bethelreport.backend.bethel.entities.Bethel;
@@ -36,6 +37,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.access.AccessDeniedException;
@@ -158,24 +161,44 @@ class UserControllerTest {
 
   @Test
   void listUsersReturnsOk() throws Exception {
-    when(userService.listUsers(any(UserFilters.class)))
-        .thenReturn(List.of(userResponse(1L, "a@example.com", true)));
+    when(userService.listUsers(any(UserFilters.class), eq(Pagination.request(1, 1))))
+        .thenReturn(new PageImpl<>(List.of(userResponse(1L, "a@example.com", true)),
+            Pagination.request(1, 1), 3));
 
-    mockMvc.perform(get("/api/users").with(councilJwt())).andExpect(status().isOk())
-        .andExpect(jsonPath("$[0].email").value("a@example.com"));
+    mockMvc.perform(get("/api/users").param("page", "1").param("size", "1").with(councilJwt()))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].email").value("a@example.com"))
+        .andExpect(jsonPath("$.number").value(1)).andExpect(jsonPath("$.size").value(1))
+        .andExpect(jsonPath("$.totalElements").value(3))
+        .andExpect(jsonPath("$.totalPages").value(3));
+  }
+
+  @Test
+  void listUsersHidesRequesterButKeepsPaginationTotals() throws Exception {
+    var pageable = Pagination.request(1, 2);
+    when(userService.listUsers(any(UserFilters.class), eq(pageable)))
+        .thenReturn(new PageImpl<>(List.of(userResponse(7L, "council@example.com", true),
+            userResponse(8L, "member@example.com", true)), pageable, 5));
+
+    mockMvc.perform(get("/api/users").param("page", "1").param("size", "2").with(councilJwt()))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.content.length()").value(1))
+        .andExpect(jsonPath("$.content[0].id").value(8)).andExpect(jsonPath("$.number").value(1))
+        .andExpect(jsonPath("$.size").value(2)).andExpect(jsonPath("$.totalElements").value(5))
+        .andExpect(jsonPath("$.totalPages").value(3));
   }
 
   @Test
   void listUsersBindsQueryFilters() throws Exception {
-    when(userService.listUsers(any(UserFilters.class))).thenReturn(List.of());
+    when(userService.listUsers(any(UserFilters.class), eq(Pagination.request(0, 20))))
+        .thenReturn(Page.empty(Pagination.request(0, 20)));
 
     mockMvc
         .perform(get("/api/users").with(councilJwt()).param("email", "member@example.com")
             .param("bethelId", "99").param("status", "false").param("profile", "MEMBRO_ATIVO"))
         .andExpect(status().isOk());
 
-    verify(userService)
-        .listUsers(new UserFilters("member@example.com", 99L, false, Role.MEMBRO_ATIVO));
+    verify(userService).listUsers(
+        new UserFilters("member@example.com", 99L, false, Role.MEMBRO_ATIVO),
+        Pagination.request(0, 20));
   }
 
   @Test
