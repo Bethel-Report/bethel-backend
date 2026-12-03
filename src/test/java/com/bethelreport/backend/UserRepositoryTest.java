@@ -48,6 +48,8 @@ class UserRepositoryTest {
   void seedAuditSystemActor() {
     AuditTestFixtures.ensureSystemActor(userRepository);
   }
+
+  @Autowired
   private EntityManager entityManager;
 
   @Test
