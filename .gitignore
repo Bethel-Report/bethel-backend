@@ -36,6 +36,9 @@ build/
 
 node_modules/
 
+backups/*.sql.gz
+logs/*.log
+
 *dev/
 
 infra/
