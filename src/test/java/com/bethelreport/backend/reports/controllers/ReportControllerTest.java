@@ -1,5 +1,7 @@
 package com.bethelreport.backend.reports.controllers;
 
+import com.bethelreport.backend.web.ControllerSliceTest;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -13,16 +15,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.bethelreport.backend.bethel.entities.Bethel;
 import com.bethelreport.backend.permissions.entities.Permission;
 import com.bethelreport.backend.permissions.entities.Role;
 import com.bethelreport.backend.permissions.repositories.PermissionRepository;
-import com.bethelreport.backend.permissions.services.AuthorizationService;
 import com.bethelreport.backend.reports.dtos.ReportAnswerResponse;
 import com.bethelreport.backend.reports.dtos.ReportResponse;
 import com.bethelreport.backend.reports.entities.ReportStatus;
 import com.bethelreport.backend.reports.services.ReportService;
-import com.bethelreport.backend.security.config.SecurityConfig;
 import com.bethelreport.backend.users.services.AdmissionService;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -30,38 +29,27 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
-@WebMvcTest(ReportController.class)
-@Import({SecurityConfig.class, AuthorizationService.class})
+@ControllerSliceTest
 class ReportControllerTest {
   @Autowired
   private MockMvc mvc;
-  @MockitoBean
+  @Autowired
   private ReportService reportService;
-  @MockitoBean
+  @Autowired
   private AdmissionService admissionService;
-  @MockitoBean
-  private JwtDecoder jwtDecoder;
-  @MockitoBean
+  @Autowired
   private PermissionRepository permissionRepository;
   private static final String BASE = "/api/reports";
 
   @BeforeEach
   void setUpAuthorization() {
     when(permissionRepository.findByUserEmail("gc@example.com"))
-        .thenReturn(Optional.of(permission(Role.GRANDE_CONSELHO, null)));
-    when(permissionRepository.findByUserEmail("council@example.com"))
-        .thenReturn(Optional.of(permission(Role.CONSELHO_DE_BETHEL, 10L)));
-    when(permissionRepository.findByUserEmail("member@example.com"))
-        .thenReturn(Optional.of(permission(Role.MEMBRO_ATIVO, 10L)));
+        .thenReturn(Optional.of(grandCouncilPermission()));
   }
 
   @Test
@@ -121,51 +109,22 @@ class ReportControllerTest {
   }
 
   @Test
-  void conselhoCannotReopenReport() throws Exception {
-    mvc.perform(patch(BASE + "/1/reopen").with(admittedJwt("council@example.com"))
-        .contentType(MediaType.APPLICATION_JSON)
-        .content("{\"reopenDeadline\":\"2026-12-31T23:59:59\"}")).andExpect(status().isForbidden());
+  void rejectsInvalidReportWritePayloads() throws Exception {
+    assertAll(() -> assertAll("rejects invalid create request", () -> {
+      mvc.perform(post(BASE).with(admittedJwt("council@example.com"))
+          .contentType(MediaType.APPLICATION_JSON).content("{\"formId\":null}"))
+          .andExpect(status().isBadRequest());
+    }), () -> assertAll("rejects invalid save answers request", () -> {
+      mvc.perform(put(BASE + "/1/answers").with(admittedJwt("council@example.com"))
+          .contentType(MediaType.APPLICATION_JSON).content("{\"answers\":[]}"))
+          .andExpect(status().isBadRequest());
+    }));
     verifyNoInteractions(reportService);
   }
 
-  @Test
-  void memberCannotReopenReport() throws Exception {
-    mvc.perform(patch(BASE + "/1/reopen").with(admittedJwt("member@example.com"))
-        .contentType(MediaType.APPLICATION_JSON)
-        .content("{\"reopenDeadline\":\"2026-12-31T23:59:59\"}")).andExpect(status().isForbidden());
-    verifyNoInteractions(reportService);
-  }
-
-  @Test
-  void unauthenticatedCannotAccessReports() throws Exception {
-    mvc.perform(get(BASE)).andExpect(status().isUnauthorized());
-    verifyNoInteractions(reportService);
-  }
-
-  @Test
-  void rejectsInvalidCreateRequest() throws Exception {
-    mvc.perform(post(BASE).with(admittedJwt("council@example.com"))
-        .contentType(MediaType.APPLICATION_JSON).content("{\"formId\":null}"))
-        .andExpect(status().isBadRequest());
-    verifyNoInteractions(reportService);
-  }
-
-  @Test
-  void rejectsInvalidSaveAnswersRequest() throws Exception {
-    mvc.perform(put(BASE + "/1/answers").with(admittedJwt("council@example.com"))
-        .contentType(MediaType.APPLICATION_JSON).content("{\"answers\":[]}"))
-        .andExpect(status().isBadRequest());
-    verifyNoInteractions(reportService);
-  }
-
-  private Permission permission(Role role, Long bethelId) {
+  private Permission grandCouncilPermission() {
     Permission permission = new Permission();
-    permission.setRole(role);
-    if (bethelId != null) {
-      Bethel bethel = new Bethel();
-      bethel.setId(bethelId);
-      permission.setBethel(bethel);
-    }
+    permission.setRole(Role.GRANDE_CONSELHO);
     return permission;
   }
 

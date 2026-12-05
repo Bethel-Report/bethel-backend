@@ -1,5 +1,6 @@
 package com.bethelreport.backend.users.services;
 
+import org.junit.jupiter.params.ParameterizedTest;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -39,8 +40,9 @@ import org.mockito.Mockito;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -72,6 +74,11 @@ class UserServiceTest {
     when(authorizationService.isGrandeConselho(authentication)).thenReturn(false);
     when(authorizationService.hasRole(authentication, Role.CONSELHO_DE_BETHEL)).thenReturn(true);
     when(authorizationService.getAuthorizedBethelId(authentication)).thenReturn(10L);
+  }
+
+  @AfterEach
+  void clearSecurityContext() {
+    SecurityContextHolder.clearContext();
   }
 
   @Test
@@ -204,51 +211,27 @@ class UserServiceTest {
     }
   }
 
-  @Test
-  void councilFiltersUsersOnlyWithinAuthorizedBethel() {
-    User user = buildUser(1L, "a@example.com", true);
-    when(userRepository.searchUsers("a@example.com", 10L, true, Role.MEMBRO_ATIVO,
-        Pagination.request(0, 20)))
-        .thenReturn(new PageImpl<>(List.of(user), Pagination.request(0, 20), 1));
+  @ParameterizedTest
+  @org.junit.jupiter.params.provider.CsvSource({
+      "false, ' a@example.com ', 99, true, MEMBRO_ATIVO, 10",
+      "true, gc@example.com, 20, false, CONSELHO_DE_BETHEL, 20", "true, , , , ,"})
+  void listsUsersUsingFiltersWithinAuthorizedScope(boolean global, String email,
+      Long requestedBethel, Boolean active, Role role, Long authorizedBethel) {
+    when(authorizationService.isGrandeConselho(authentication)).thenReturn(global);
+    var pageable = Pagination.request(0, 20);
+    String expectedEmail = email == null ? null : email.trim();
+    User user = buildUser(1L, "listed@example.com", true);
+    when(userRepository.searchUsers(expectedEmail, authorizedBethel, active, role, pageable))
+        .thenReturn(new PageImpl<>(List.of(user), pageable, 1));
 
-    UserFilters filters = new UserFilters(" a@example.com ", 99L, true, Role.MEMBRO_ATIVO);
-    Page<UserResponse> result = userService.listUsers(filters, Pagination.request(0, 20));
-
-    assertEquals(1, result.getNumberOfElements());
-    assertEquals("a@example.com", result.getContent().getFirst().email());
-    verify(userRepository).searchUsers("a@example.com", 10L, true, Role.MEMBRO_ATIVO,
-        Pagination.request(0, 20));
-  }
-
-  @Test
-  void grandCouncilCanApplyFiltersAcrossAllBethels() {
-    when(authorizationService.isGrandeConselho(authentication)).thenReturn(true);
-    User user = buildUser(1L, "gc@example.com", false);
-    when(userRepository.searchUsers("gc@example.com", 20L, false, Role.CONSELHO_DE_BETHEL,
-        Pagination.request(0, 20)))
-        .thenReturn(new PageImpl<>(List.of(user), Pagination.request(0, 20), 1));
-
-    Page<UserResponse> result = userService.listUsers(
-        new UserFilters("gc@example.com", 20L, false, Role.CONSELHO_DE_BETHEL),
-        Pagination.request(0, 20));
+    UserFilters filters = email == null
+        ? null
+        : new UserFilters(email, requestedBethel, active, role);
+    Page<UserResponse> result = userService.listUsers(filters, pageable);
 
     assertEquals(1, result.getNumberOfElements());
-    assertEquals("gc@example.com", result.getContent().getFirst().email());
-    verify(userRepository).searchUsers("gc@example.com", 20L, false, Role.CONSELHO_DE_BETHEL,
-        Pagination.request(0, 20));
-  }
-
-  @Test
-  void grandCouncilCanListUsersWithoutBethelScope() {
-    when(authorizationService.isGrandeConselho(authentication)).thenReturn(true);
-    User user = buildUser(1L, "any@example.com", true);
-    when(userRepository.searchUsers(null, null, null, null, Pagination.request(0, 20)))
-        .thenReturn(new PageImpl<>(List.of(user), Pagination.request(0, 20), 1));
-
-    Page<UserResponse> result = userService.listUsers(null, Pagination.request(0, 20));
-
-    assertEquals(1, result.getNumberOfElements());
-    verify(userRepository).searchUsers(null, null, null, null, Pagination.request(0, 20));
+    assertEquals("listed@example.com", result.getContent().getFirst().email());
+    verify(userRepository).searchUsers(expectedEmail, authorizedBethel, active, role, pageable);
   }
 
   @Test
@@ -263,11 +246,18 @@ class UserServiceTest {
   }
 
   @Test
-  void getUserByIdThrowsWhenNotFound() {
-    when(userRepository.findById(99L)).thenReturn(Optional.empty());
-
-    assertThrows(UserNotFoundException.class, () -> userService.getUserById(99L, authentication));
+  void missingUserCannotBeReadOrChanged() {
+    org.junit.jupiter.api.Assertions.assertAll(
+        () -> assertMissing(() -> userService.getUserById(99L, authentication)),
+        () -> assertMissing(() -> userService.activateUser(99L, authentication)),
+        () -> assertMissing(() -> userService.deactivateUser(99L, authentication)));
     verify(authorizationService, never()).canManageUsers(authentication, 99L);
+    verify(userRepository, never()).save(any());
+  }
+
+  private void assertMissing(org.junit.jupiter.api.function.Executable action) {
+    var error = assertThrows(UserNotFoundException.class, action);
+    assertEquals("Usuário não encontrado com id: 99", error.getMessage());
   }
 
   @Test
@@ -328,26 +318,16 @@ class UserServiceTest {
   }
 
   @Test
-  void activatesUser() {
-    User user = buildUser(1L, "a@example.com", false);
-    when(userRepository.findById(1L)).thenReturn(Optional.of(user));
-    when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
-
-    UserResponse response = userService.activateUser(1L, authentication);
-
-    assertTrue(response.active());
-  }
-
-  @Test
-  void deactivatesUser() {
+  void deactivatesAndReactivatesUserWithoutReactivatingPermissions() {
     User user = buildUser(1L, "a@example.com", true);
     when(userRepository.findById(1L)).thenReturn(Optional.of(user));
     when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-    UserResponse response = userService.deactivateUser(1L, authentication);
-
-    assertFalse(response.active());
-    Mockito.verify(permissionService).deactivateByUserId(1L);
+    assertFalse(userService.deactivateUser(1L, authentication).active());
+    assertFalse(user.isActive());
+    assertTrue(userService.activateUser(1L, authentication).active());
+    assertTrue(user.isActive());
+    verify(permissionService).deactivateByUserId(1L);
   }
 
   @Test
@@ -410,21 +390,6 @@ class UserServiceTest {
     assertThrows(UserNotFoundException.class, () -> userService.deleteOwnAccount(authentication));
     verify(permissionService, never()).deactivateByUserId(any());
     verify(keycloakUserService, never()).deleteUser(any());
-  }
-
-  @Test
-  void activateThrowsWhenUserNotFound() {
-    when(userRepository.findById(99L)).thenReturn(Optional.empty());
-
-    assertThrows(UserNotFoundException.class, () -> userService.activateUser(99L, authentication));
-  }
-
-  @Test
-  void deactivateThrowsWhenUserNotFound() {
-    when(userRepository.findById(99L)).thenReturn(Optional.empty());
-
-    assertThrows(UserNotFoundException.class,
-        () -> userService.deactivateUser(99L, authentication));
   }
 
   @Test

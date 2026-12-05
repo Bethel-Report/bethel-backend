@@ -1,28 +1,43 @@
 package email;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
 import org.junit.jupiter.api.Test;
 
 class EmailMessageTest {
 
-    @Test
-    void serializesRenderedBodiesAndNullWithoutLosingContractFields() {
-        RabbitEmailSenderProvider.EmailMessage message = new RabbitEmailSenderProvider.EmailMessage(
-                "person@example.com", "Welcome", null,
-                "<a href=\"https://example.test/action?token=a&b=c\">Continue</a>");
+    private final ObjectMapper mapper = new ObjectMapper();
 
-        assertEquals("{\"recipientEmail\":\"person@example.com\",\"subject\":\"Welcome\","
-                + "\"textBody\":null,\"htmlBody\":\"<a href=\\\"https://example.test/action?token=a&b=c"
-                + "\\\">Continue</a>\"}", message.toJson());
+    @Test
+    void preservesRenderedHtmlAndNullTextInBrokerPayload() throws IOException {
+        String html = "<a href=\"https://example.test/action?token=a&b=c\">Continue</a>";
+        var message = new RabbitEmailSenderProvider.EmailMessage(
+                "person@example.com", "Welcome", null, html);
+
+        JsonNode payload = mapper.readTree(message.toJson());
+
+        assertEquals(4, payload.size());
+        assertEquals("person@example.com", payload.path("recipientEmail").textValue());
+        assertEquals("Welcome", payload.path("subject").textValue());
+        assertTrue(payload.path("textBody").isNull());
+        assertEquals(html, payload.path("htmlBody").textValue());
     }
 
     @Test
-    void escapesJsonControlCharacters() {
-        RabbitEmailSenderProvider.EmailMessage message = new RabbitEmailSenderProvider.EmailMessage(
-                "person@example.com", "Line\nBreak", "Plain text", null);
+    void roundTripsJsonControlCharactersAndNullHtml() throws IOException {
+        String subject = "Line\nBreak\t\"quoted\"";
+        String text = "Path\\name\r\f\b" + (char) 1;
+        var message = new RabbitEmailSenderProvider.EmailMessage(
+                "person@example.com", subject, text, null);
 
-        assertEquals("{\"recipientEmail\":\"person@example.com\",\"subject\":\"Line\\nBreak\","
-                + "\"textBody\":\"Plain text\",\"htmlBody\":null}", message.toJson());
+        JsonNode payload = mapper.readTree(message.toJson());
+
+        assertEquals(subject, payload.path("subject").textValue());
+        assertEquals(text, payload.path("textBody").textValue());
+        assertTrue(payload.path("htmlBody").isNull());
     }
 }

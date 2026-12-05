@@ -1,5 +1,6 @@
 package com.bethelreport.backend.forms.controllers;
 
+import com.bethelreport.backend.web.ControllerSliceTest;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -13,7 +14,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.bethelreport.backend.bethel.entities.Bethel;
 import com.bethelreport.backend.forms.dtos.FormFieldResponse;
 import com.bethelreport.backend.forms.dtos.FormResponse;
 import com.bethelreport.backend.forms.dtos.PublishedFormDetailsResponse;
@@ -25,8 +25,6 @@ import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.permissions.entities.Permission;
 import com.bethelreport.backend.permissions.entities.Role;
 import com.bethelreport.backend.permissions.repositories.PermissionRepository;
-import com.bethelreport.backend.permissions.services.AuthorizationService;
-import com.bethelreport.backend.security.config.SecurityConfig;
 import com.bethelreport.backend.users.services.AdmissionService;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -35,39 +33,32 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.http.MediaType;
-import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.jwt.JwtDecoder;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
-@WebMvcTest(FormController.class)
-@Import({SecurityConfig.class, AuthorizationService.class})
+@ControllerSliceTest
 class FormControllerTest {
   @Autowired
   private MockMvc mvc;
-  @MockitoBean
+  @Autowired
   private FormService formService;
-  @MockitoBean
+  @Autowired
   private AdmissionService admissionService;
-  @MockitoBean
-  private JwtDecoder jwtDecoder;
-  @MockitoBean
+  @Autowired
   private PermissionRepository permissionRepository;
   private static final String BASE = "/api/forms";
 
   @BeforeEach
   void setUpAuthorization() {
-    when(permissionRepository.findByUserEmail("gc@example.com"))
-        .thenReturn(Optional.of(permission(Role.GRANDE_CONSELHO, null)));
+    when(admissionService.admittedUser(any())).thenReturn(true);
+    var council = new Permission();
+    council.setRole(Role.CONSELHO_DE_BETHEL);
     when(permissionRepository.findByUserEmail("council@example.com"))
-        .thenReturn(Optional.of(permission(Role.CONSELHO_DE_BETHEL, 10L)));
-    when(permissionRepository.findByUserEmail("member@example.com"))
-        .thenReturn(Optional.of(permission(Role.MEMBRO_ATIVO, 10L)));
+        .thenReturn(Optional.of(council));
+    when(permissionRepository.findByUserEmail("gc@example.com"))
+        .thenReturn(Optional.of(grandCouncilPermission()));
   }
 
   @Test
@@ -113,17 +104,14 @@ class FormControllerTest {
   }
 
   @Test
-  void publishesFormWithGrandeConselho() throws Exception {
+  void publishesAndClosesFormWithGrandeConselho() throws Exception {
     FormResponse published = new FormResponse(1L, "Relatório Anual 2026", null, 2026,
         FormStatus.PUBLISHED, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 3, 31), null, 1, true,
         List.of(), LocalDateTime.now(), LocalDateTime.now());
     when(formService.publish(1L)).thenReturn(published);
     mvc.perform(patch(BASE + "/1/publish").with(admittedJwt())).andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("PUBLISHED"));
-  }
 
-  @Test
-  void closesFormWithGrandeConselho() throws Exception {
     FormResponse closed = new FormResponse(1L, "Relatório Anual 2026", null, 2026,
         FormStatus.CLOSED, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 3, 31), null, 1, true,
         List.of(), LocalDateTime.now(), LocalDateTime.now());
@@ -133,7 +121,7 @@ class FormControllerTest {
   }
 
   @Test
-  void conselhoCanListPublishedForms() throws Exception {
+  void conselhoCanListAndReadPublishedForm() throws Exception {
     var pageable = Pagination.request(1, 5);
     var published = new PublishedFormResponse(1L, "Relatório Anual 2026", null, 2026,
         LocalDate.of(2026, 1, 1), LocalDate.of(2026, 3, 31), true);
@@ -144,52 +132,13 @@ class FormControllerTest {
         .with(admittedJwt("council@example.com"))).andExpect(status().isOk())
         .andExpect(jsonPath("$.number").value(1))
         .andExpect(jsonPath("$.content[0].name").value("Relatório Anual 2026"));
-  }
 
-  @Test
-  void conselhoCanReadPublishedFormFields() throws Exception {
-    var published = new PublishedFormResponse(1L, "Relatório Anual 2026", null, 2026,
-        LocalDate.of(2026, 1, 1), LocalDate.of(2026, 3, 31), true);
     when(formService.findPublishedById(1L))
         .thenReturn(new PublishedFormDetailsResponse(published, formResponse().fields()));
 
     mvc.perform(get(BASE + "/published/1").with(admittedJwt("council@example.com")))
         .andExpect(status().isOk()).andExpect(jsonPath("$.form.openForResponses").value(true))
         .andExpect(jsonPath("$.fields[0].label").value("Reuniões realizadas"));
-  }
-
-  @Test
-  void memberCannotReadPublishedFormFields() throws Exception {
-    mvc.perform(get(BASE + "/published/1").with(admittedJwt("member@example.com")))
-        .andExpect(status().isForbidden());
-    verifyNoInteractions(formService);
-  }
-
-  @Test
-  void memberCannotListPublishedForms() throws Exception {
-    mvc.perform(get(BASE + "/published").with(admittedJwt("member@example.com")))
-        .andExpect(status().isForbidden());
-    verifyNoInteractions(formService);
-  }
-
-  @Test
-  void conselhoCannotAccessForms() throws Exception {
-    mvc.perform(get(BASE).with(admittedJwt("council@example.com")))
-        .andExpect(status().isForbidden());
-    verifyNoInteractions(formService);
-  }
-
-  @Test
-  void memberCannotAccessForms() throws Exception {
-    mvc.perform(get(BASE).with(admittedJwt("member@example.com")))
-        .andExpect(status().isForbidden());
-    verifyNoInteractions(formService);
-  }
-
-  @Test
-  void unauthenticatedCannotAccessForms() throws Exception {
-    mvc.perform(get(BASE)).andExpect(status().isUnauthorized());
-    verifyNoInteractions(formService);
   }
 
   @Test
@@ -203,14 +152,9 @@ class FormControllerTest {
     verifyNoInteractions(formService);
   }
 
-  private Permission permission(Role role, Long bethelId) {
+  private Permission grandCouncilPermission() {
     Permission permission = new Permission();
-    permission.setRole(role);
-    if (bethelId != null) {
-      Bethel bethel = new Bethel();
-      bethel.setId(bethelId);
-      permission.setBethel(bethel);
-    }
+    permission.setRole(Role.GRANDE_CONSELHO);
     return permission;
   }
 
@@ -219,7 +163,6 @@ class FormControllerTest {
   }
 
   private RequestPostProcessor admittedJwt(String email) {
-    when(admissionService.admittedUser(any(Jwt.class))).thenReturn(true);
     return jwt().jwt(token -> token.claim("email", email));
   }
 

@@ -25,7 +25,6 @@ import org.springframework.security.access.AccessDeniedException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -44,12 +43,8 @@ class PermissionServiceTest {
   private BethelRepository bethelRepository;
 
   @Mock
-  private PermissionMapper permissionMapper;
-
-  @Mock
   private AuthorizationService authorizationService;
 
-  @InjectMocks
   private PermissionService permissionService;
 
   private User user;
@@ -57,6 +52,9 @@ class PermissionServiceTest {
 
   @BeforeEach
   void setUp() {
+    var mapper = org.mapstruct.factory.Mappers.getMapper(PermissionMapper.class);
+    permissionService = new PermissionService(permissionRepository, userRepository,
+        bethelRepository, mapper, authorizationService);
     Mockito.lenient().when(authorizationService.canAssignRole(any(), any(), any()))
         .thenReturn(true);
     user = new User();
@@ -74,14 +72,9 @@ class PermissionServiceTest {
     when(userRepository.findById(1L)).thenReturn(Optional.of(user));
     when(permissionRepository.existsByUserId(1L)).thenReturn(false);
     when(bethelRepository.findById(10L)).thenReturn(Optional.of(bethel));
-    Permission mappedPermission = new Permission();
-    mappedPermission.setRole(request.role());
-    mappedPermission.setActive(true);
-    when(permissionMapper.toEntity(request)).thenReturn(mappedPermission);
     when(permissionRepository.save(any(Permission.class)))
         .thenAnswer(invocation -> invocation.getArgument(0));
 
-    stubPermissionResponse();
     PermissionResponse result = permissionService.create(request);
 
     assertNotNull(result);
@@ -125,7 +118,8 @@ class PermissionServiceTest {
     Bethel otherBethel = new Bethel();
     otherBethel.setId(20L);
     when(bethelRepository.findById(20L)).thenReturn(Optional.of(otherBethel));
-    when(authorizationService.canAssignRole(any(), any(), any())).thenReturn(true, false);
+    when(authorizationService.canAssignRole(any(), any(), any()))
+        .thenAnswer(invocation -> !Long.valueOf(20L).equals(invocation.getArgument(2)));
 
     assertThrows(AccessDeniedException.class,
         () -> permissionService.update(2L, new UpdatePermissionRequest(Role.MEMBRO_ATIVO, 20L)));
@@ -148,133 +142,55 @@ class PermissionServiceTest {
   }
 
   @Test
-  void activatesPermission() {
+  void deactivatesAndRestoresMembershipWithoutChangingOwnership() {
     Permission permission = new Permission();
     permission.setId(1L);
-    permission.setActive(false);
-    when(permissionRepository.findById(1L)).thenReturn(Optional.of(permission));
-    when(permissionRepository.save(any(Permission.class)))
-        .thenAnswer(invocation -> invocation.getArgument(0));
-    stubPermissionResponse();
-
-    PermissionResponse result = permissionService.activate(1L);
-
-    assertTrue(result.active());
-  }
-
-  @Test
-  void deactivatesPermission() {
-    Permission permission = new Permission();
-    permission.setId(1L);
-    permission.setActive(true);
-    when(permissionRepository.findById(1L)).thenReturn(Optional.of(permission));
-    when(permissionRepository.save(any(Permission.class)))
-        .thenAnswer(invocation -> invocation.getArgument(0));
-    stubPermissionResponse();
-
-    PermissionResponse result = permissionService.deactivate(1L);
-
-    assertFalse(result.active());
-  }
-
-  @Test
-  void findsPermissionById() {
-    Permission permission = new Permission();
-    permission.setId(1L);
-    permission.setUser(user);
     permission.setRole(Role.MEMBRO_ATIVO);
+    permission.setUser(user);
     permission.setBethel(bethel);
     when(permissionRepository.findById(1L)).thenReturn(Optional.of(permission));
-    stubPermissionResponse();
+    when(permissionRepository.save(any(Permission.class)))
+        .thenAnswer(invocation -> invocation.getArgument(0));
 
-    PermissionResponse result = permissionService.findById(1L);
-
-    assertEquals(1L, result.id());
-    assertEquals(user.getId(), result.userId());
-    assertEquals(bethel.getId(), result.bethelId());
+    assertFalse(permissionService.deactivate(1L).active());
+    assertTrue(permissionService.activate(1L).active());
+    assertEquals(new PermissionResponse(1L, 1L, Role.MEMBRO_ATIVO, 10L, true),
+        permissionService.findById(1L));
   }
 
-  @Test
-  void shouldRejectPermissionForUnknownUser() {
-    CreatePermissionRequest request = new CreatePermissionRequest(99L, Role.MEMBRO_ATIVO, 10L);
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.CsvSource({
+      "missing user, MEMBRO_ATIVO, 10, Usuário não encontrado",
+      "inactive user, MEMBRO_ATIVO, 10, Não é possível atribuir perfil a usuário inativo",
+      "duplicate, MEMBRO_ATIVO, 10, O usuário já possui um perfil associado",
+      "global with link, GRANDE_CONSELHO, 10, Grande Conselho não deve estar associado a um Bethel",
+      "local without link, CONSELHO_DE_BETHEL, , Este perfil exige um Bethel",
+      "missing Bethel, MEMBRO_ATIVO, 99, Bethel não encontrado",
+      "inactive Bethel, MEMBRO_ATIVO, 10, Não é possível vincular usuário a Bethel inativo",
+      "missing role, , 10, O perfil é obrigatório"})
+  void rejectsInvalidPermissionCreation(String partition, Role role, Long bethelId,
+      String message) {
+    if (!partition.equals("missing user")) {
+      user.setActive(!partition.equals("inactive user"));
+      when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+    }
+    Class<? extends RuntimeException> type = switch (partition) {
+      case "missing user", "missing Bethel" -> EntityNotFoundException.class;
+      case "duplicate" -> IllegalStateException.class;
+      default -> IllegalArgumentException.class;
+    };
+    if (partition.equals("duplicate")) {
+      when(permissionRepository.existsByUserId(1L)).thenReturn(true);
+    }
+    if (partition.equals("inactive Bethel")) {
+      bethel.setActive(false);
+      when(bethelRepository.findById(10L)).thenReturn(Optional.of(bethel));
+    }
 
-    when(userRepository.findById(99L)).thenReturn(Optional.empty());
-
-    assertThrows(EntityNotFoundException.class, () -> permissionService.create(request));
-
+    var request = new CreatePermissionRequest(1L, role, bethelId);
+    var error = org.junit.jupiter.api.Assertions.assertThrowsExactly(type,
+        () -> permissionService.create(request));
+    assertEquals(message, error.getMessage());
     verify(permissionRepository, never()).save(any(Permission.class));
-  }
-
-  @Test
-  void shouldRejectPermissionForInactiveUser() {
-    user.setActive(false);
-
-    when(userRepository.findById(1L)).thenReturn(Optional.of(user));
-
-    CreatePermissionRequest request = new CreatePermissionRequest(1L, Role.MEMBRO_ATIVO, 10L);
-
-    assertThrows(IllegalArgumentException.class, () -> permissionService.create(request));
-
-    verify(permissionRepository, never()).save(any(Permission.class));
-  }
-
-  @Test
-  void shouldRejectDuplicatePermission() {
-    when(userRepository.findById(1L)).thenReturn(Optional.of(user));
-    when(permissionRepository.existsByUserId(1L)).thenReturn(true);
-
-    CreatePermissionRequest request = new CreatePermissionRequest(1L, Role.MEMBRO_ATIVO, 10L);
-
-    assertThrows(IllegalStateException.class, () -> permissionService.create(request));
-
-    verify(permissionRepository, never()).save(any(Permission.class));
-  }
-
-  @Test
-  void shouldRejectGlobalRoleWithBethel() {
-    when(userRepository.findById(1L)).thenReturn(Optional.of(user));
-    when(permissionRepository.existsByUserId(1L)).thenReturn(false);
-
-    CreatePermissionRequest request = new CreatePermissionRequest(1L, Role.GRANDE_CONSELHO, 10L);
-
-    assertThrows(IllegalArgumentException.class, () -> permissionService.create(request));
-
-    verify(permissionRepository, never()).save(any(Permission.class));
-  }
-
-  @Test
-  void shouldRejectLocalRoleWithoutBethel() {
-    when(userRepository.findById(1L)).thenReturn(Optional.of(user));
-    when(permissionRepository.existsByUserId(1L)).thenReturn(false);
-
-    CreatePermissionRequest request = new CreatePermissionRequest(1L, Role.CONSELHO_DE_BETHEL,
-        null);
-
-    assertThrows(IllegalArgumentException.class, () -> permissionService.create(request));
-
-    verify(permissionRepository, never()).save(any(Permission.class));
-  }
-
-  @Test
-  void shouldRejectUnknownBethel() {
-    when(userRepository.findById(1L)).thenReturn(Optional.of(user));
-    when(permissionRepository.existsByUserId(1L)).thenReturn(false);
-    when(bethelRepository.findById(99L)).thenReturn(Optional.empty());
-
-    CreatePermissionRequest request = new CreatePermissionRequest(1L, Role.MEMBRO_ATIVO, 99L);
-
-    assertThrows(EntityNotFoundException.class, () -> permissionService.create(request));
-
-    verify(permissionRepository, never()).save(any(Permission.class));
-  }
-
-  private void stubPermissionResponse() {
-    when(permissionMapper.toResponse(any(Permission.class))).thenAnswer(invocation -> {
-      Permission permission = invocation.getArgument(0);
-      Long userId = permission.getUser() == null ? null : permission.getUser().getId();
-      Long bethelId = permission.getBethel() == null ? null : permission.getBethel().getId();
-      return new PermissionResponse(permission.getId(), userId, permission.getRole(), bethelId,
-          permission.isActive());
-    });
   }
 }

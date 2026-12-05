@@ -1,12 +1,14 @@
 package com.bethelreport.backend.notifications.services;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.bethelreport.backend.forms.entities.Form;
@@ -26,11 +28,14 @@ import java.util.Optional;
 import org.mapstruct.factory.Mappers;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -54,53 +59,76 @@ class NotificationServiceTest {
         Mappers.getMapper(NotificationMapper.class), entityManager, authorizationService);
   }
 
-  @Test
-  void listsOnlyAssociationsForAuthenticatedUserWithPagination() {
+  @ParameterizedTest
+  @CsvSource({"0, 1", "0, 100"})
+  void listsOwnedItemsAtInclusivePageSizeLimits(int page, int size) {
     allowActivePermission();
-    UserNotification association = association(1L, "member@example.test", false);
-    when(userNotificationRepository.findPageByUserEmail(
-        org.mockito.ArgumentMatchers.eq("member@example.test"), org.mockito.ArgumentMatchers.any()))
-        .thenReturn(new PageImpl<>(List.of(association)));
+    var actor = authentication("member@example.test");
+    var pageable = PageRequest.of(page, size);
+    var unread = association(1L, "member@example.test", false);
+    when(userNotificationRepository.findPageByUserEmail(eq("member@example.test"), eq(pageable)))
+        .thenReturn(new PageImpl<>(List.of(unread), pageable, 1));
 
-    var page = service.list(authentication("member@example.test"), 0, 10);
+    var result = service.list(actor, page, size);
 
-    assertEquals(1, page.getTotalElements());
-    assertEquals("Aviso", page.getContent().getFirst().title());
-    verify(userNotificationRepository).findPageByUserEmail(
-        org.mockito.ArgumentMatchers.eq("member@example.test"), org.mockito.ArgumentMatchers.any());
+    assertEquals(1, result.getTotalElements());
+    assertEquals(pageable, result.getPageable());
+    assertEquals("Aviso", result.getContent().getFirst().title());
   }
 
   @Test
-  void marksOwnedNotificationAsRead() {
+  void marksOwnedNotificationAsReadAndPreservesFirstReadTimestamp() {
     allowActivePermission();
     UserNotification association = association(4L, "member@example.test", false);
     when(userNotificationRepository.findOwnedById(4L, "member@example.test"))
         .thenReturn(Optional.of(association));
 
-    NotificationResponse result = service.markAsRead(4L, authentication("member@example.test"));
+    var actor = authentication("member@example.test");
+    assertEquals(new NotificationResponse(4L, "Aviso", "Conte\u00fado do aviso",
+        NotificationType.PUBLICATION, 12L, null, LocalDateTime.of(2026, 11, 1, 12, 0), false, null,
+        4L), service.findById(4L, actor));
+    when(userNotificationRepository.countUnreadByUserEmail("member@example.test"))
+        .thenAnswer(invocation -> association.isSeen() ? 0L : 1L);
+    assertEquals(1L, service.countUnread(actor));
+    NotificationResponse result = service.markAsRead(4L, actor);
+    assertEquals(0L, service.countUnread(actor));
 
     assertTrue(result.seen());
     assertNotNull(result.readAt());
-    verify(userNotificationRepository).save(association);
+    assertEquals(4L, result.id());
+    var repeated = service.markAsRead(4L, authentication("member@example.test"));
+    assertEquals(result, repeated);
+    assertEquals(result.readAt(), association.getReadAt());
+    verify(userNotificationRepository, times(1)).save(association);
   }
 
-  @Test
-  void rejectsReadingNotificationOwnedByAnotherUser() {
+  @ParameterizedTest
+  @CsvSource({"true, Esta notifica\u00e7\u00e3o pertence a outro usu\u00e1rio.",
+      "false, Notifica\u00e7\u00e3o n\u00e3o encontrada."})
+  void rejectsMarkingNotificationWhenItIsNotOwned(boolean exists, String expectedMessage) {
     allowActivePermission();
     when(userNotificationRepository.findOwnedById(9L, "member@example.test"))
         .thenReturn(Optional.empty());
-    when(userNotificationRepository.existsById(9L)).thenReturn(true);
+    when(userNotificationRepository.existsById(9L)).thenReturn(exists);
 
-    assertThrows(AccessDeniedException.class,
+    Class<? extends RuntimeException> expectedType = exists
+        ? AccessDeniedException.class
+        : jakarta.persistence.EntityNotFoundException.class;
+    var error = org.junit.jupiter.api.Assertions.assertThrowsExactly(expectedType,
         () -> service.markAsRead(9L, authentication("member@example.test")));
+
+    assertEquals(expectedMessage, error.getMessage());
+    verify(userNotificationRepository, org.mockito.Mockito.never()).save(any());
   }
 
-  @Test
-  void countsUnreadNotificationsForAuthenticatedUser() {
-    allowActivePermission();
-    when(userNotificationRepository.countUnreadByUserEmail("member@example.test")).thenReturn(3L);
+  @ParameterizedTest
+  @CsvSource({"-1, 1", "0, 0", "0, 101"})
+  void rejectsPaginationOutsideLimits(int page, int size) {
+    var error = assertThrows(IllegalArgumentException.class,
+        () -> service.list(authentication("member@example.test"), page, size));
 
-    assertEquals(3L, service.countUnread(authentication("member@example.test")));
+    assertEquals("Página deve ser >= 0 e tamanho entre 1 e 100.", error.getMessage());
+    verifyNoInteractions(userNotificationRepository);
   }
 
   @Test
@@ -119,11 +147,13 @@ class NotificationServiceTest {
     Form form = new Form();
     form.setId(20L);
     form.setName("Relatório mensal");
-    when(notificationRepository.findActiveUserRecipientIds()).thenReturn(List.of(1L, 2L));
+    when(notificationRepository.findActiveUserRecipientIds()).thenReturn(List.of(1L, 2L, 1L));
     when(notificationRepository.save(any(Notification.class)))
         .thenAnswer(invocation -> invocation.getArgument(0));
-    when(entityManager.getReference(User.class, 1L)).thenReturn(new User());
-    when(entityManager.getReference(User.class, 2L)).thenReturn(new User());
+    var first = new User();
+    var second = new User();
+    when(entityManager.getReference(User.class, 1L)).thenReturn(first);
+    when(entityManager.getReference(User.class, 2L)).thenReturn(second);
 
     service.notifyFormPublished(form);
 
@@ -135,9 +165,14 @@ class NotificationServiceTest {
         notificationCaptor.getValue().getTitle());
 
     ArgumentCaptor<List<UserNotification>> associationsCaptor = ArgumentCaptor.forClass(List.class);
+    assertEquals(
+        "Um novo formul\u00e1rio foi publicado e est\u00e1 dispon\u00edvel para preenchimento.",
+        notificationCaptor.getValue().getContent());
+    assertNotNull(notificationCaptor.getValue().getCreatedAt());
     verify(userNotificationRepository).saveAll(associationsCaptor.capture());
-    assertEquals(2, associationsCaptor.getValue().size());
-    assertFalse(associationsCaptor.getValue().getFirst().isSeen());
+    assertEquals(List.of(first, second),
+        associationsCaptor.getValue().stream().map(UserNotification::getUser).toList());
+    assertTrue(associationsCaptor.getValue().stream().noneMatch(UserNotification::isSeen));
     assertTrue(associationsCaptor.getValue().stream()
         .allMatch(item -> item.getNotification() == notificationCaptor.getValue()));
   }
@@ -149,7 +184,7 @@ class NotificationServiceTest {
     notification.setContent("Conteúdo do aviso");
     notification.setSourceType(NotificationType.PUBLICATION);
     notification.setResourceId(12L);
-    notification.setCreatedAt(LocalDateTime.now());
+    notification.setCreatedAt(LocalDateTime.of(2026, 11, 1, 12, 0));
 
     User user = new User();
     user.setEmail(email);
