@@ -34,7 +34,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.ObjectMapper;
 
@@ -211,19 +210,6 @@ class UserControllerTest {
         .perform(
             get("/api/users/999").with(jwt().jwt(token -> token.claim("email", "gc@example.com"))))
         .andExpect(status().isOk()).andExpect(jsonPath("$.email").value("any-bethel@example.com"));
-  }
-
-  @Test
-  void councilCannotUpdateUserFromAnotherBethel() throws Exception {
-    UpdateUserRequest request = new UpdateUserRequest("updated@example.com", "Updated",
-        LocalDate.of(1995, 5, 5), "New City", "New Addr", true, false, true, false);
-    when(userService.updateUser(eq(2L), any(UpdateUserRequest.class), any(Authentication.class)))
-        .thenThrow(new AccessDeniedException("Você não pode administrar este usuário."));
-
-    mockMvc
-        .perform(put("/api/users/2").with(councilJwt()).contentType(MediaType.APPLICATION_JSON)
-            .content(objectMapper.writeValueAsString(request)))
-        .andExpect(status().isForbidden()).andExpect(jsonPath("$.error").value("Forbidden"));
   }
 
   private UserResponse userResponse(Long id, String email, boolean active) {

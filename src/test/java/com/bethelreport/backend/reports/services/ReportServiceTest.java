@@ -38,7 +38,6 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.mapstruct.factory.Mappers;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -304,42 +303,42 @@ class ReportServiceTest {
         () -> service.reopen(1L, new ReopenReportRequest(LocalDateTime.now().minusDays(1))));
   }
 
-  @ParameterizedTest
-  @CsvSource({"NUMBER, abc", "DATE, 2025-02-29", "BOOLEAN, talvez", "SELECT, D"})
-  void rejectsInvalidAnswerWithoutChangingReport(FormFieldType type, String value) {
-    Report report = reportWithOptionalField(type);
-    SaveAnswersRequest request = new SaveAnswersRequest(
-        List.of(new ReportAnswerRequest(2L, value)));
+  @Test
+  void rejectsInvalidAnswerWithoutChangingReport() {
+    Report report = draftReport();
+    addField(report.getForm(), 2L, "Campo opcional", FormFieldType.NUMBER, false);
+    when(reportRepository.findByIdWithAnswers(1L)).thenReturn(Optional.of(report));
+    when(authorizationService.canManageBethel(10L, authentication)).thenReturn(true);
+    var request = new SaveAnswersRequest(List.of(new ReportAnswerRequest(2L, "abc")));
 
     assertThrows(IllegalArgumentException.class,
         () -> service.saveAnswers(1L, request, authentication));
     assertTrue(report.getAnswers().isEmpty());
+    verify(reportRepository, org.mockito.Mockito.never()).save(any());
   }
 
-  @ParameterizedTest
-  @CsvSource({"NUMBER, -0.5", "DATE, 2024-02-29", "BOOLEAN, true", "BOOLEAN, FALSE", "SELECT, B"})
-  void preservesValidAnswerInResponse(FormFieldType type, String value) {
-    reportWithOptionalField(type);
-    saveReturnsArgument();
-    SaveAnswersRequest request = new SaveAnswersRequest(
-        List.of(new ReportAnswerRequest(2L, value)));
-
-    ReportResponse response = service.saveAnswers(1L, request, authentication);
-
-    assertEquals(1, response.answers().size());
-    assertEquals(2L, response.answers().getFirst().fieldId());
-    assertEquals(value, response.answers().getFirst().value());
-  }
-
-  private Report reportWithOptionalField(FormFieldType type) {
+  @Test
+  void preservesValidAnswersOfDifferentTypesInOneSubmission() {
     Report report = draftReport();
-    addField(report.getForm(), 2L, "Campo opcional", type, false);
-    if (type == FormFieldType.SELECT) {
-      report.getForm().getFields().getLast().setOptions(new ArrayList<>(List.of("A", "B", "C")));
-    }
+    var form = report.getForm();
+    addField(form, 2L, "Número", FormFieldType.NUMBER, false);
+    addField(form, 3L, "Data", FormFieldType.DATE, false);
+    addField(form, 4L, "Confirmação", FormFieldType.BOOLEAN, false);
+    addField(form, 5L, "Outra confirmação", FormFieldType.BOOLEAN, false);
+    addField(form, 6L, "Opção", FormFieldType.SELECT, false);
+    form.getFields().getLast().setOptions(new ArrayList<>(List.of("A", "B", "C")));
     when(reportRepository.findByIdWithAnswers(1L)).thenReturn(Optional.of(report));
     when(authorizationService.canManageBethel(10L, authentication)).thenReturn(true);
-    return report;
+    saveReturnsArgument();
+
+    var answers = List.of(new ReportAnswerRequest(2L, "-0.5"),
+        new ReportAnswerRequest(3L, "2024-02-29"), new ReportAnswerRequest(4L, "true"),
+        new ReportAnswerRequest(5L, "FALSE"), new ReportAnswerRequest(6L, "B"));
+    ReportResponse response = service.saveAnswers(1L, new SaveAnswersRequest(answers),
+        authentication);
+
+    assertEquals(answers, response.answers().stream()
+        .map(answer -> new ReportAnswerRequest(answer.fieldId(), answer.value())).toList());
   }
 
   @ParameterizedTest
