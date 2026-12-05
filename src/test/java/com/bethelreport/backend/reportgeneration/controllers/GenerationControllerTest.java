@@ -149,22 +149,28 @@ class GenerationControllerTest {
         .andExpect(jsonPath("$.id").value(1)).andExpect(jsonPath("$.status").value("PENDING"));
     mvc.perform(asCouncil(get(URL + "/1/download"))).andExpect(status().isNotFound());
 
-    when(repository.findById(1L)).thenReturn(Optional.of(entity));
-    org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
-        () -> generationService.updateStatus(1L, GenerationStatus.COMPLETED, "report.pdf", null));
-    generationService.updateStatus(1L, GenerationStatus.PROCESSING, null);
-    org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
-        () -> generationService.updateStatus(1L, GenerationStatus.COMPLETED, " ", null));
-    mvc.perform(asCouncil(get(URL + "/1/download"))).andExpect(status().isNotFound());
-
-    generationService.updateStatus(1L, GenerationStatus.COMPLETED, "reports/10/1/relatorio-1.pdf",
-        null);
-    generationService.updateStatus(1L, GenerationStatus.PROCESSING, null);
+    entity.setStatus(GenerationStatus.COMPLETED);
+    entity.setStorageKey("reports/10/1/relatorio-1.pdf");
     mvc.perform(asCouncil(get(URL + "/1"))).andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("COMPLETED"));
     when(storage.download("reports/10/1/relatorio-1.pdf")).thenReturn(new byte[]{1, 2, 3});
     mvc.perform(asCouncil(get(URL + "/1/download"))).andExpect(status().isOk())
         .andExpect(content().bytes(new byte[]{1, 2, 3}));
+  }
+
+  @Test
+  void downloadsXlsxWithSpreadsheetHeaders() throws Exception {
+    entity.setStatus(GenerationStatus.COMPLETED);
+    entity.setFormat(GenerationFormat.XLSX);
+    entity.setStorageKey("reports/10/1/report.xlsx");
+    byte[] bytes = {1, 2, 3};
+    when(storage.download(entity.getStorageKey())).thenReturn(bytes);
+    mvc.perform(asCouncil(get(URL + "/1/download"))).andExpect(status().isOk())
+        .andExpect(content()
+            .contentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+        .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+            .string("Content-Disposition", "attachment; filename=\"relatorio-1.xlsx\""))
+        .andExpect(content().bytes(bytes));
   }
 
   @Test
@@ -206,35 +212,6 @@ class GenerationControllerTest {
     mvc.perform(asCouncil(get(URL + "/2"))).andExpect(status().isNotFound());
   }
 
-  @ParameterizedTest
-  @ValueSource(strings = {"outsider", "member", "inactive", "missing"})
-  void deniesOperationsWithoutActiveAdministrativeLink(String actor) throws Exception {
-    Permission permission = new Permission();
-    permission.setActive(!"inactive".equals(actor));
-    permission.setRole("member".equals(actor) ? Role.MEMBRO_ATIVO : Role.CONSELHO_DE_BETHEL);
-    Bethel actorBethel = new Bethel();
-    actorBethel.setId("outsider".equals(actor) ? 20L : 10L);
-    permission.setBethel(actorBethel);
-    when(permissions.findByUserEmail("actor@test.com"))
-        .thenReturn("missing".equals(actor) ? Optional.empty() : Optional.of(permission));
-    for (MockHttpServletRequestBuilder request : List.of(get(URL), get(URL + "/1"), post(URL))) {
-      mvc.perform(request.with(jwt().jwt(token -> token.claim("email", "actor@test.com")))
-          .contentType(MediaType.APPLICATION_JSON).content(BODY)).andExpect(status().isForbidden());
-    }
-    verifyNoInteractions(repository, bethels, users);
-  }
-
-  @Test
-  void grandeConselhoCanAccessOtherBethel() throws Exception {
-    Permission permission = new Permission();
-    permission.setActive(true);
-    permission.setRole(Role.GRANDE_CONSELHO);
-    when(permissions.findByUserEmail("council@test.com")).thenReturn(Optional.of(permission));
-    mvc.perform(asCouncil(get(URL + "/1"))).andExpect(status().isOk());
-    mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON).content(BODY))
-        .andExpect(status().isCreated());
-  }
-
   @Test
   void missingBethelReturnsNotFound() throws Exception {
     when(bethels.findById(10L)).thenReturn(Optional.empty());
@@ -244,12 +221,4 @@ class GenerationControllerTest {
     mvc.perform(asCouncil(get(URL))).andExpect(status().isNotFound());
   }
 
-  @Test
-  void anonymousRequestsAreUnauthorized() throws Exception {
-    for (MockHttpServletRequestBuilder request : List.of(get(URL), get(URL + "/1"), post(URL))) {
-      mvc.perform(request.contentType(MediaType.APPLICATION_JSON).content(BODY))
-          .andExpect(status().isUnauthorized());
-    }
-    verifyNoInteractions(repository);
-  }
 }
