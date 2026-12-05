@@ -7,6 +7,11 @@ import com.bethelreport.backend.permissions.repositories.PermissionRepository;
 import com.bethelreport.backend.permissions.services.PermissionService;
 import com.bethelreport.backend.reports.services.ReportService;
 import com.bethelreport.backend.users.services.AdmissionService;
+import com.bethelreport.backend.reportgeneration.controllers.GenerationController;
+import com.bethelreport.backend.reportgeneration.services.GenerationService;
+import com.bethelreport.backend.transactions.controllers.TransactionController;
+import com.bethelreport.backend.transactions.controllers.TransactionOverviewController;
+import com.bethelreport.backend.transactions.services.TransactionService;
 import com.bethelreport.backend.users.services.UserService;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import com.bethelreport.backend.bethel.controllers.BethelController;
@@ -32,10 +37,12 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 @Retention(RetentionPolicy.RUNTIME)
 @WebMvcTest({BethelController.class, FormController.class, InvitationController.class,
     NotificationController.class, PermissionController.class, ReportController.class,
-    AdmissionController.class, UserController.class})
+    AdmissionController.class, UserController.class, GenerationController.class,
+    TransactionController.class, TransactionOverviewController.class})
 @Import({SecurityConfig.class, AuthorizationService.class})
 @MockitoBean(types = {AdmissionService.class, BethelService.class, FormService.class,
     InvitationService.class, NotificationService.class, PermissionService.class,
-    ReportService.class, UserService.class, PermissionRepository.class, JwtDecoder.class})
+    ReportService.class, UserService.class, PermissionRepository.class, JwtDecoder.class,
+    GenerationService.class, TransactionService.class})
 public @interface ControllerSliceTest {
 }

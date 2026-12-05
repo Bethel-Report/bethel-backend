@@ -22,6 +22,7 @@ import com.bethelreport.backend.permissions.repositories.PermissionRepository;
 import com.bethelreport.backend.permissions.services.PermissionService;
 import com.bethelreport.backend.reports.services.ReportService;
 import com.bethelreport.backend.users.services.AdmissionService;
+import com.bethelreport.backend.transactions.services.TransactionService;
 import com.bethelreport.backend.users.dtos.CompleteAdmissionRequest;
 import com.bethelreport.backend.users.dtos.UserResponse;
 import java.time.LocalDate;
@@ -64,10 +65,18 @@ class HttpSecurityContractTest {
   private ReportService reports;
   @Autowired
   private UserService users;
+  @Autowired
+  private TransactionService transactions;
 
   @ParameterizedTest(name = "{0} {1} as {2} returns {3}")
   @CsvSource(delimiter = '|', value = {"GET | /api/bethels | ANONYMOUS | 401",
-      "GET | /api/bethels | NOT_ADMITTED | 403", "POST | /api/bethels | NOT_ADMITTED | 403",
+      "GET | /api/bethels | NOT_ADMITTED | 403", "GET | /api/bethels/11 | COUNCIL | 403",
+      "GET | /api/bethels/10 | UNASSIGNED | 403", "PUT | /api/bethels/10 | MEMBER | 403",
+      "PUT | /api/bethels/11 | COUNCIL | 403",
+      "GET | /api/bethels/10/report-generations | ANONYMOUS | 401",
+      "GET | /api/bethels/10/transactions | ANONYMOUS | 401",
+      "GET | /api/transactions/overview | COUNCIL | 403",
+      "POST | /api/bethels | NOT_ADMITTED | 403",
       "GET | /api/bethels/10/administrators | ANONYMOUS | 401",
       "GET | /api/bethels/10/administrators | COUNCIL | 403",
       "GET | /api/bethels/10/administrators | MEMBER | 403", "GET | /api/forms | ANONYMOUS | 401",
@@ -88,7 +97,7 @@ class HttpSecurityContractTest {
   void deniesAccessBeforeCallingBusinessServices(String verb, String path, Persona persona,
       int expectedStatus) throws Exception {
     var http = request(HttpMethod.valueOf(verb), path);
-    if (verb.equals("POST") || path.endsWith("/reopen")) {
+    if (verb.equals("POST") || verb.equals("PUT") || path.endsWith("/reopen")) {
       http.contentType(MediaType.APPLICATION_JSON).content(validBody(path));
     }
     switch (persona) {
@@ -120,7 +129,7 @@ class HttpSecurityContractTest {
         .andExpect(jsonPath("$.message")
             .value(expectedStatus == 401 ? "Autenticação necessária." : "Acesso não permitido."));
     verifyNoInteractions(bethels, forms, invitations, notifications, permissionService, reports,
-        users);
+        users, transactions);
     if (path.equals("/api/admission/complete")) {
       verifyNoInteractions(admission);
     }
@@ -173,7 +182,7 @@ class HttpSecurityContractTest {
 
   private String validBody(String path) {
     return switch (path) {
-      case "/api/bethels" -> """
+      case "/api/bethels", "/api/bethels/10", "/api/bethels/11" -> """
           {"number":12,"name":"Lirios","foundationDate":"2020-05-10","city":"Alexandria",
            "address":"Rua Principal","email":"bethel@example.test","sponsoringLodge":"Loja"}
           """;

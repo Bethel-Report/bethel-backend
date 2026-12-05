@@ -124,22 +124,20 @@ class BethelServiceTest {
         service.findAll("  Lírios  ", null, pageable).getContent().getFirst().number());
   }
 
-  @ParameterizedTest
-  @ValueSource(strings = {"find", "update", "activate", "deactivate"})
-  void rejectsOperationsOnMissingBethel(String operation) {
-    var error = assertThrows(ResponseStatusException.class, () -> {
-      switch (operation) {
-        case "find" -> service.findById(999L);
-        case "update" -> service.update(999L, updateRequest(13));
-        case "activate" -> service.activate(999L);
-        case "deactivate" -> service.deactivate(999L);
-        default -> fail(operation);
-      }
-    });
-    assertEquals(HttpStatus.NOT_FOUND, error.getStatusCode());
-    assertEquals("Bethel não encontrado.", error.getReason());
+  @Test
+  void missingBethelCannotBeReadOrChanged() {
+    org.junit.jupiter.api.Assertions.assertAll(() -> assertMissing(() -> service.findById(999L)),
+        () -> assertMissing(() -> service.update(999L, updateRequest(13))),
+        () -> assertMissing(() -> service.activate(999L)),
+        () -> assertMissing(() -> service.deactivate(999L)));
     verify(repository, never()).save(any());
     verifyNoInteractions(permissionService);
+  }
+
+  private void assertMissing(org.junit.jupiter.api.function.Executable action) {
+    var error = assertThrows(ResponseStatusException.class, action);
+    assertEquals(HttpStatus.NOT_FOUND, error.getStatusCode());
+    assertEquals("Bethel não encontrado.", error.getReason());
   }
 
   @Test
