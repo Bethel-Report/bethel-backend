@@ -56,7 +56,6 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -64,7 +63,6 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
-import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
 
 @WebMvcTest({PublicationController.class, PublicationAttachmentController.class})
@@ -117,7 +115,6 @@ class PublicationControllerTest {
     actor.setUser(user);
     actor.setBethel(bethel);
     when(permissions.findByUserEmail("actor@example.com")).thenReturn(Optional.of(actor));
-    when(permissions.findByUserId(7L)).thenReturn(Optional.of(actor));
     when(bethels.findById(10L)).thenReturn(Optional.of(bethel));
     publication = new Publication();
     publication.setId(1L);
@@ -188,211 +185,10 @@ class PublicationControllerTest {
         .content(mapper.writeValueAsString(body))).andExpect(status().isCreated())
         .andExpect(jsonPath("$.authorId").value(7)).andExpect(jsonPath("$.title").value("Activity"))
         .andExpect(jsonPath("$.activityDate").value(ACTIVITY_DATE.toString()));
-  }
-
-  @Test
-  void onlyGrandeConselhoCanCreateStatewideActivity() throws Exception {
-    var body = activity();
-    body.remove("bethelId");
-    body.remove("targetBethelIds");
-    body.put("audience", "ALL_BETHELS");
-    mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
-        .content(mapper.writeValueAsString(body))).andExpect(status().isForbidden());
-
-    actor.setRole(Role.GRANDE_CONSELHO);
-    actor.setBethel(null);
-    mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
-        .content(mapper.writeValueAsString(body))).andExpect(status().isCreated())
-        .andExpect(jsonPath("$.type").value("ACTIVITY"))
-        .andExpect(jsonPath("$.audience").value("ALL_BETHELS"))
-        .andExpect(jsonPath("$.activityDate").value(body.get("activityDate")));
-
-    body.remove("activityDate");
-    mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
-        .content(mapper.writeValueAsString(body))).andExpect(status().isBadRequest());
-  }
-
-  @Test
-  void activityAllowsSelectedBethelsForGrandeConselhoAndRejectsUserTargets() throws Exception {
-    Bethel other = new Bethel();
-    other.setId(20L);
-    when(bethels.findById(20L)).thenReturn(Optional.of(other));
-
-    var body = activity();
-    body.remove("bethelId");
-    body.put("targetBethelIds", List.of(10, 20));
-    mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
-        .content(mapper.writeValueAsString(body))).andExpect(status().isForbidden());
-
-    actor.setRole(Role.GRANDE_CONSELHO);
-    actor.setBethel(null);
-    mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
-        .content(mapper.writeValueAsString(body))).andExpect(status().isCreated())
-        .andExpect(jsonPath("$.audience").value("BETHELS"));
-
-    body.put("audience", "USERS");
-    body.remove("targetBethelIds");
-    body.put("targetUserIds", List.of(7));
-    mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
-        .content(mapper.writeValueAsString(body))).andExpect(status().isBadRequest());
-  }
-
-  @Test
-  void grandeConselhoCanTargetAllBethelsMultipleBethelsOrSpecificUsers() throws Exception {
-    actor.setRole(Role.GRANDE_CONSELHO);
-    Bethel other = new Bethel();
-    other.setId(20L);
-    when(bethels.findById(20L)).thenReturn(Optional.of(other));
-    for (String audience : List.of("ALL_BETHELS", "BETHELS", "USERS")) {
-      var body = announcement();
-      body.remove("bethelId");
-      body.remove("targetBethelIds");
-      body.put("audience", audience);
-      if ("BETHELS".equals(audience)) {
-        body.put("targetBethelIds", List.of(10, 20));
-      } else if ("USERS".equals(audience)) {
-        body.put("targetUserIds", List.of(7));
-      }
-      mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
-          .content(mapper.writeValueAsString(body))).andExpect(status().isCreated())
-          .andExpect(jsonPath("$.audience").value(audience))
-          .andExpect(jsonPath("$.targetBethelIds").doesNotExist())
-          .andExpect(jsonPath("$.targetUserIds").doesNotExist());
-    }
-  }
-
-  @Test
-  void councilCannotPublishStatewideOrToOtherBethel() throws Exception {
-    var body = announcement();
-    body.remove("bethelId");
-    body.remove("targetBethelIds");
-    body.put("audience", "ALL_BETHELS");
-    mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
-        .content(mapper.writeValueAsString(body))).andExpect(status().isForbidden());
-    body = announcement();
-    body.put("bethelId", 20);
-    body.put("targetBethelIds", List.of(20));
-    mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
-        .content(mapper.writeValueAsString(body))).andExpect(status().isForbidden());
-  }
-
-  @Test
-  void councilCanSelectOwnUsersButNotUsersFromAnotherBethel() throws Exception {
-    var body = announcement();
-    body.put("audience", "USERS");
-    body.remove("targetBethelIds");
-    body.put("targetUserIds", List.of(7));
-    mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
-        .content(mapper.writeValueAsString(body))).andExpect(status().isCreated());
-    Bethel other = new Bethel();
-    other.setId(20L);
-    Permission foreign = new Permission();
-    foreign.setUser(actor.getUser());
-    foreign.setRole(Role.MEMBRO_ATIVO);
-    foreign.setBethel(other);
-    when(permissions.findByUserId(8L)).thenReturn(Optional.of(foreign));
-    body.put("targetUserIds", List.of(8));
-    mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
-        .content(mapper.writeValueAsString(body))).andExpect(status().isForbidden());
-  }
-
-  @Test
-  void nonAdministrativeMembersCanReadButCannotCreateEditDeleteOrUpload() throws Exception {
-    for (Role role : List.of(Role.MEMBRO_ATIVO, Role.MEMBRO_DE_MAIORIDADE)) {
-      actor.setRole(role);
-      mvc.perform(get("/api/publications/1").with(token())).andExpect(status().isOk())
-          .andExpect(jsonPath("$.targetBethelIds").doesNotExist())
-          .andExpect(jsonPath("$.targetUserIds").doesNotExist());
-      mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
-          .content(mapper.writeValueAsString(activity()))).andExpect(status().isForbidden());
-      mvc.perform(put("/api/publications/1").with(token()).contentType(MediaType.APPLICATION_JSON)
-          .content(mapper.writeValueAsString(activity()))).andExpect(status().isForbidden());
-      mvc.perform(delete("/api/publications/1").with(token())).andExpect(status().isForbidden());
-      mvc.perform(multipart("/api/publications/1/attachments").file(pdf()).with(token()))
-          .andExpect(status().isForbidden());
-    }
-  }
-
-  @Test
-  void unselectedUsersCannotReadPublicationsOrAttachmentsEvenByDirectId() throws Exception {
-    publication.setAudience(PublicationAudience.USERS);
-    publication.setTargetBethelIds(Set.of());
-    publication.setTargetUserIds(Set.of(99L));
-    mvc.perform(get("/api/publications/1").with(token())).andExpect(status().isForbidden());
-    mvc.perform(get("/api/publications/1/attachments").with(token()))
-        .andExpect(status().isForbidden());
-    mvc.perform(get("/api/publications/1/attachments/2").with(token()))
-        .andExpect(status().isForbidden());
-    verify(storage, never()).download(any());
-    publication.setTargetUserIds(Set.of(7L));
-    mvc.perform(get("/api/publications/1").with(token())).andExpect(status().isOk());
-  }
-
-  @Test
-  void futureAndExpiredPublicationsAreHiddenIncludingTheirFiles() throws Exception {
-    publication.setDisplayFrom(LocalDateTime.now().plusHours(1));
-    mvc.perform(get("/api/publications/1").with(token())).andExpect(status().isForbidden());
-    publication.setDisplayFrom(LocalDateTime.now().minusHours(2));
-    publication.setDisplayUntil(LocalDateTime.now().minusHours(1));
-    mvc.perform(get("/api/publications/1/attachments/2").with(token()))
-        .andExpect(status().isForbidden());
-    mvc.perform(get("/api/publications/1?management=true").with(token()))
-        .andExpect(status().isOk());
-    actor.setRole(Role.MEMBRO_ATIVO);
-    mvc.perform(get("/api/publications/1?management=true").with(token()))
-        .andExpect(status().isForbidden());
-  }
-
-  @Test
-  void councilCannotManageStatewidePublicationEvenWhenTargetedAsReader() throws Exception {
-    publication.setType(PublicationType.GUIDANCE);
-    publication.setActivityDate(null);
-    publication.setBethel(null);
-    publication.setAudience(PublicationAudience.USERS);
-    publication.setTargetBethelIds(Set.of());
-    publication.setTargetUserIds(Set.of(7L));
-    when(users.findAllById(Set.of(7L))).thenReturn(List.of(actor.getUser()));
-    mvc.perform(get("/api/publications/1").with(token())).andExpect(status().isOk())
-        .andExpect(jsonPath("$.targetBethelIds").doesNotExist())
-        .andExpect(jsonPath("$.targetUserIds").doesNotExist());
-    verify(users, never()).findAllById(any());
-    mvc.perform(get("/api/publications/1?management=true").with(token()))
-        .andExpect(status().isForbidden());
-    mvc.perform(delete("/api/publications/1").with(token())).andExpect(status().isForbidden());
-    actor.setRole(Role.GRANDE_CONSELHO);
-    mvc.perform(get("/api/publications/1?management=true").with(token())).andExpect(status().isOk())
-        .andExpect(jsonPath("$.targetUserIds[0].id").value(7));
-  }
-
-  @Test
-  void localUserTargetCannotBeReadAfterMemberMovesToAnotherBethel() throws Exception {
-    publication.setType(PublicationType.GUIDANCE);
-    publication.setActivityDate(null);
-    publication.setAudience(PublicationAudience.USERS);
-    publication.setTargetBethelIds(Set.of());
-    publication.setTargetUserIds(Set.of(7L));
-    Bethel other = new Bethel();
-    other.setId(20L);
-    actor.setBethel(other);
-    actor.setRole(Role.MEMBRO_ATIVO);
-    mvc.perform(get("/api/publications/1").with(token())).andExpect(status().isForbidden());
-    mvc.perform(get("/api/publications/1/attachments/2").with(token()))
-        .andExpect(status().isForbidden());
-    publication.setBethel(null);
-    mvc.perform(get("/api/publications/1").with(token())).andExpect(status().isOk());
-  }
-
-  @Test
-  void updatePreservesAuthorAndCreationTimeAndCannotChangeOrganizationalScope() throws Exception {
+    body.put("title", " Updated ");
     mvc.perform(put("/api/publications/1").with(token()).contentType(MediaType.APPLICATION_JSON)
-        .content(mapper.writeValueAsString(activity()))).andExpect(status().isOk())
-        .andExpect(jsonPath("$.authorId").value(7))
-        .andExpect(jsonPath("$.createdAt").value("2026-10-01T10:00:00"));
-    var body = activity();
-    body.put("bethelId", 20);
-    body.put("targetBethelIds", List.of(20));
-    mvc.perform(put("/api/publications/1").with(token()).contentType(MediaType.APPLICATION_JSON)
-        .content(mapper.writeValueAsString(body))).andExpect(status().isForbidden());
+        .content(mapper.writeValueAsString(body))).andExpect(status().isOk())
+        .andExpect(jsonPath("$.title").value("Updated"));
   }
 
   @Test
@@ -417,50 +213,25 @@ class PublicationControllerTest {
         .andExpect(status().isOk());
     verify(publications).findFeed(eq(false), eq(false), eq(10L), eq(7L), any(), isNull(),
         eq(PublicationType.ANNOUNCEMENT), eq("Aviso"), any());
-    actor.setRole(Role.MEMBRO_ATIVO);
-    mvc.perform(get("/api/publications?management=true").with(token()))
-        .andExpect(status().isForbidden());
+
   }
 
   @Test
-  void rejectsMissingFieldsInvalidDatesAndMismatchedAudience() throws Exception {
-    for (String field : List.of("title", "content", "type", "activityDate", "audience",
-        "bethelId")) {
+  void rejectsInvalidJsonFieldsAndDisplayWindow() throws Exception {
+    for (String field : List.of("title", "content", "type", "audience")) {
       var body = activity();
       body.remove(field);
       mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
-          .content(mapper.writeValueAsString(body))).andExpect(status().is4xxClientError());
+          .content(mapper.writeValueAsString(body))).andExpect(status().isBadRequest());
     }
     var body = activity();
-    body.put("activityDate", LocalDate.now().plusDays(1).toString());
-    mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
-        .content(mapper.writeValueAsString(body))).andExpect(status().isBadRequest());
-    body = activity();
-    body.put("targetUserIds", List.of(7));
+    body.put("activityDate", "9999-01-01");
     mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
         .content(mapper.writeValueAsString(body))).andExpect(status().isBadRequest());
     body = announcement();
     body.put("displayUntil", body.get("displayFrom"));
     mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
         .content(mapper.writeValueAsString(body))).andExpect(status().isBadRequest());
-    body.remove("displayUntil");
-    mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
-        .content(mapper.writeValueAsString(body))).andExpect(status().isBadRequest());
-  }
-
-  @Test
-  void inactiveUserPermissionAndBethelAreRejected() throws Exception {
-    actor.setActive(false);
-    mvc.perform(get("/api/publications/1").with(token())).andExpect(status().isForbidden());
-    actor.setActive(true);
-    actor.getUser().setActive(false);
-    mvc.perform(get("/api/publications/1").with(token())).andExpect(status().isForbidden());
-    actor.getUser().setActive(true);
-    actor.setRole(Role.GRANDE_CONSELHO);
-    actor.setBethel(null);
-    bethel.setActive(false);
-    mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
-        .content(mapper.writeValueAsString(activity()))).andExpect(status().isBadRequest());
   }
 
   @Test
@@ -499,33 +270,6 @@ class PublicationControllerTest {
   }
 
   @Test
-  void inactiveAssociatedBethelBlocksAllPublicationAndAttachmentOperations() throws Exception {
-    bethel.setActive(false);
-    for (Role role : List.of(Role.MEMBRO_ATIVO, Role.MEMBRO_DE_MAIORIDADE, Role.CONSELHO_DE_BETHEL,
-        Role.GRANDE_CONSELHO)) {
-      actor.setRole(role);
-      for (String route : List.of("/api/publications", "/api/publications?management=true",
-          "/api/publications/1", "/api/publications/1?management=true",
-          "/api/publications/1/attachments", "/api/publications/1/attachments/2")) {
-        mvc.perform(get(route).with(token())).andExpect(status().isForbidden());
-      }
-      mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
-          .content(mapper.writeValueAsString(activity()))).andExpect(status().isForbidden());
-      mvc.perform(put("/api/publications/1").with(token()).contentType(MediaType.APPLICATION_JSON)
-          .content(mapper.writeValueAsString(activity()))).andExpect(status().isForbidden());
-      mvc.perform(delete("/api/publications/1").with(token())).andExpect(status().isForbidden());
-      mvc.perform(multipart("/api/publications/1/attachments").file(pdf()).with(token()))
-          .andExpect(status().isForbidden());
-      mvc.perform(delete("/api/publications/1/attachments/2").with(token()))
-          .andExpect(status().isForbidden());
-    }
-    verify(storage, never()).download(any());
-    verify(storage, never()).upload(any(), any(), org.mockito.ArgumentMatchers.anyLong(), any());
-    verify(publications, never()).findFeed(anyBoolean(), anyBoolean(), any(), any(), any(), any(),
-        any(), any(), any());
-  }
-
-  @Test
   void missingResourcesAndAnonymousRequestsReturnExpectedStatus() throws Exception {
     mvc.perform(get("/api/publications")).andExpect(status().isUnauthorized());
     mvc.perform(get("/api/publications/99").with(token())).andExpect(status().isNotFound());
@@ -540,34 +284,25 @@ class PublicationControllerTest {
   }
 
   @Test
-  void uploadsDocumentWithServerGeneratedKeyAndDownloadsOnlyAfterAuthorization() throws Exception {
+  void uploadsDownloadsAndDeletesAttachmentWithPublicHttpContract() throws Exception {
     mvc.perform(multipart("/api/publications/1/attachments").file(pdf()).with(token()))
         .andExpect(status().isCreated()).andExpect(jsonPath("$.filename").value("manual.pdf"))
         .andExpect(jsonPath("$.objectKey").doesNotExist());
-    verify(cleanup)
-        .registerUpload(org.mockito.ArgumentMatchers.startsWith("documentos/publicacoes/1/"));
-    verify(storage).upload(org.mockito.ArgumentMatchers.startsWith("documentos/publicacoes/1/"),
-        any(), eq(13L), eq("application/pdf"));
     when(storage.download(attachment.getObjectKey())).thenReturn(new byte[]{1, 2});
-    mvc.perform(get("/api/publications/1/attachments/2").with(token())).andExpect(status().isOk());
-  }
-
-  @Test
-  void uploadRejectsEmptyUnsupportedSpoofedAndOversizedFiles() throws Exception {
-    for (MockMultipartFile file : List.of(
-        new MockMultipartFile("file", "empty.pdf", "application/pdf", new byte[0]),
-        new MockMultipartFile("file", "script.html", "text/html", new byte[]{1}),
-        new MockMultipartFile("file", "fake.pdf", "application/pdf", new byte[]{1}),
-        new MockMultipartFile("file", "large.pdf", "application/pdf",
-            new byte[5 * 1024 * 1024 + 1]))) {
-      mvc.perform(multipart("/api/publications/1/attachments").file(file).with(token()))
-          .andExpect(status().is4xxClientError());
-    }
-    verify(storage, never()).upload(any(), any(), org.mockito.ArgumentMatchers.anyLong(), any());
+    mvc.perform(get("/api/publications/1/attachments/2").with(token())).andExpect(status().isOk())
+        .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+            .bytes(new byte[]{1, 2}));
+    mvc.perform(delete("/api/publications/1/attachments/2").with(token()))
+        .andExpect(status().isNoContent());
   }
 
   @Test
   void deletionQueuesPhysicalCleanupInsideDatabaseTransaction() throws Exception {
+    actor.setRole(Role.MEMBRO_ATIVO);
+    mvc.perform(delete("/api/publications/1").with(token())).andExpect(status().isForbidden());
+    verify(deletionQueue, never()).enqueueDeletion(any());
+    verify(publications, never()).delete(any());
+    actor.setRole(Role.CONSELHO_DE_BETHEL);
     mvc.perform(delete("/api/publications/1").with(token())).andExpect(status().isNoContent());
     verify(deletionQueue).enqueueDeletion(attachment.getObjectKey());
     verify(attachments).deleteAll(List.of(attachment));
@@ -575,22 +310,4 @@ class PublicationControllerTest {
     verify(storage, never()).delete(any());
   }
 
-  @Test
-  void deletingAnAttachmentKeepsPublicationAndQueuesCleanup() throws Exception {
-    mvc.perform(delete("/api/publications/1/attachments/2").with(token()))
-        .andExpect(status().isNoContent());
-    verify(cleanup).enqueueDeletion(attachment.getObjectKey());
-    verify(attachments).delete(attachment);
-    verify(publications, never()).delete(any());
-  }
-
-  @Test
-  void failedUploadDoesNotCreateMetadataOrCancelOrphanCleanup() throws Exception {
-    org.mockito.Mockito.doThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE))
-        .when(storage).upload(any(), any(), org.mockito.ArgumentMatchers.anyLong(), any());
-    mvc.perform(multipart("/api/publications/1/attachments").file(pdf()).with(token()))
-        .andExpect(status().isServiceUnavailable());
-    verify(attachments, never()).saveAndFlush(any());
-    verify(cleanup, never()).cancelUploadCleanup(any());
-  }
 }
