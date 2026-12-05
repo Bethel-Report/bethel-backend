@@ -86,7 +86,7 @@ public class PublicationRules {
       throw new IllegalArgumentException("Público-alvo e destinatários incompatíveis.");
     }
     validateLocalAudience(request, targetBethels);
-    validateActivityAudience(request, targetBethels);
+    validateActivityAudience(request);
   }
 
   private boolean validStatewideTargets(PublicationRequest request, Set<Long> bethels,
@@ -101,11 +101,10 @@ public class PublicationRules {
     }
   }
 
-  private void validateActivityAudience(PublicationRequest request, Set<Long> targetBethels) {
+  private void validateActivityAudience(PublicationRequest request) {
     if (request.type() == PublicationType.ACTIVITY
-        && (request.audience() != PublicationAudience.BETHELS
-            || !targetBethels.equals(Set.of(request.bethelId())))) {
-      throw new IllegalArgumentException("Atividade deve ser visível ao Bethel da realização.");
+        && request.audience() == PublicationAudience.USERS) {
+      throw new IllegalArgumentException("Atividade deve ser destinada a Bethels.");
     }
   }
 

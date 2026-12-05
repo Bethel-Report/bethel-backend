@@ -14,7 +14,8 @@ import com.bethelreport.backend.keycloak.services.KeycloakUserService;
 import com.bethelreport.backend.permissions.entities.Role;
 import com.bethelreport.backend.permissions.services.AuthorizationService;
 import java.time.LocalDateTime;
-import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -104,17 +105,17 @@ public class InvitationService {
     });
   }
 
-  public List<InvitationResponse> listInvitations() {
+  public Page<InvitationResponse> listInvitations(Pageable pageable) {
     Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
 
     if (authorizationService.isGrandeConselho(authentication)) {
-      return invitationRepository.findAll().stream().map(invitationMapper::toResponse).toList();
+      return invitationRepository.findAll(pageable).map(invitationMapper::toResponse);
     }
 
     if (authorizationService.hasRole(authentication, Role.CONSELHO_DE_BETHEL)) {
       Long bethelId = authorizationService.getAuthorizedBethelId(authentication);
-      return invitationRepository.findByBethelId(bethelId).stream()
-          .map(invitationMapper::toResponse).toList();
+      return invitationRepository.findByBethelId(bethelId, pageable)
+          .map(invitationMapper::toResponse);
     }
 
     throw new AccessDeniedException("Você não possui permissão para listar convites.");

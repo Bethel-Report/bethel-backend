@@ -7,6 +7,7 @@ import com.bethelreport.backend.bethel.dtos.ValidateBethelRequest;
 import com.bethelreport.backend.bethel.entities.Bethel;
 import com.bethelreport.backend.bethel.mappers.BethelMapper;
 import com.bethelreport.backend.bethel.repositories.BethelRepository;
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.permissions.services.PermissionService;
 import com.bethelreport.backend.permissions.services.AuthorizationService;
 import java.time.LocalDate;
@@ -14,6 +15,7 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.server.ResponseStatusException;
@@ -105,17 +107,21 @@ class BethelServiceTest {
 
   @Test
   void listsAllWhenFilterIsNullOrBlank() {
-    when(repository.findByFilters(null, null))
-        .thenReturn(List.of(entity(1, 12, true), entity(2, 13, false)));
-    var unfiltered = service.findAll(null, null);
+    var pageable = Pagination.request(0, 20);
+    when(repository.findByFilters(null, null, pageable)).thenReturn(
+        new PageImpl<>(List.of(entity(1, 12, true), entity(2, 13, false)), pageable, 2));
+    var unfiltered = service.findAll(null, null, pageable);
     assertEquals(List.of(12, 13), unfiltered.stream().map(BethelResponse::number).toList());
-    assertEquals(unfiltered, service.findAll("  ", null));
+    assertEquals(unfiltered, service.findAll("  ", null, pageable));
   }
 
   @Test
   void listsByTrimmedName() {
-    when(repository.findByFilters("Lírios", null)).thenReturn(List.of(entity(1, 12, true)));
-    assertEquals(1, service.findAll("  Lírios  ", null).size());
+    var pageable = Pagination.request(0, 20);
+    when(repository.findByFilters("Lírios", null, pageable))
+        .thenReturn(new PageImpl<>(List.of(entity(1, 12, true)), pageable, 1));
+    assertEquals(12,
+        service.findAll("  Lírios  ", null, pageable).getContent().getFirst().number());
   }
 
   @ParameterizedTest

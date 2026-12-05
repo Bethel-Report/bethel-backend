@@ -85,8 +85,8 @@ class NotificationServiceTest {
 
     var actor = authentication("member@example.test");
     assertEquals(new NotificationResponse(4L, "Aviso", "Conte\u00fado do aviso",
-        NotificationType.PUBLICATION, 12L, null, LocalDateTime.of(2026, 11, 1, 12, 0), false, null),
-        service.findById(4L, actor));
+        NotificationType.PUBLICATION, 12L, null, LocalDateTime.of(2026, 11, 1, 12, 0), false, null,
+        4L), service.findById(4L, actor));
     when(userNotificationRepository.countUnreadByUserEmail("member@example.test"))
         .thenAnswer(invocation -> association.isSeen() ? 0L : 1L);
     assertEquals(1L, service.countUnread(actor));

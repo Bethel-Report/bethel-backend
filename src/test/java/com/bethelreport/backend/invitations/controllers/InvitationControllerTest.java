@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.bethelreport.backend.bethel.entities.Bethel;
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.invitations.dtos.CreateInvitationRequest;
 import com.bethelreport.backend.invitations.dtos.InvitationResponse;
 import com.bethelreport.backend.invitations.entities.InvitationStatus;
@@ -27,6 +28,7 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -125,12 +127,13 @@ class InvitationControllerTest {
     InvitationResponse response = new InvitationResponse(1L, "a@example.com",
         InvitationStatus.PENDING, LocalDateTime.of(2026, 10, 31, 10, 0), 10L);
 
-    when(invitationService.listInvitations()).thenReturn(List.of(response));
+    when(invitationService.listInvitations(Pagination.request(0, 20)))
+        .thenReturn(new PageImpl<>(List.of(response), Pagination.request(0, 20), 1));
 
     mockMvc.perform(get("/api/invitations").with(councilJwt())).andExpect(status().isOk())
-        .andExpect(jsonPath("$[0].email").value("a@example.com"))
-        .andExpect(jsonPath("$[0].status").value("PENDING"))
-        .andExpect(jsonPath("$[0].bethelId").value(10));
+        .andExpect(jsonPath("$.content[0].email").value("a@example.com"))
+        .andExpect(jsonPath("$.content[0].status").value("PENDING"))
+        .andExpect(jsonPath("$.content[0].bethelId").value(10));
   }
 
   @Test

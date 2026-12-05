@@ -288,3 +288,20 @@ A comparação parte da terceira rodada. Casos são execuções JUnit, incluindo
 As lacunas cobertas incluem identidade ausente ou em branco, escopo administrativo sem vínculo, escopo do usuário alvo e atribuição inválida de permissão. A tabela de permissões mantém o mesmo número total de casos unitários do backend e confere tipos e mensagens exatos. Os testes de upload agora alteram, um byte por vez, partes relevantes das assinaturas aceitas e exigem a rejeição do conteúdo resultante dentro dos mesmos casos JUnit.
 
 A validação inclui a reexecução de AuthorizationServiceTest após corrigir a fixture de JWT sem e-mail. O JaCoCo acumulou os dados dessa reexecução. Seis integrações com Testcontainers ficaram fora da medição. O perfil do PIT foi usado para comparação em três classes e sua configuração de produção permaneceu intacta.
+
+## Atualização com a develop em 04/12/2026
+
+O merge incorporou a develop no commit 9623029. Os testes foram adaptados aos contratos de paginação, formulários publicados e notificações. O fluxo de geração agora verifica a rejeição de transições inválidas, a persistência do arquivo na conclusão, a entrega dos bytes e a proteção contra eventos de status atrasados.
+
+| Métrica após o merge | Resultado |
+|---|---:|
+| Métodos JUnit no backend | 248 |
+| Métodos JUnit incluindo Keycloak SPI | 250 |
+| Casos unitários do backend | 194 |
+| Casos aprovados no backend | 364 (355 sem Docker e 9 com Testcontainers) |
+| Casos aprovados no Keycloak SPI | 2 |
+| Cobertura JaCoCo acumulada de ramos | 661/870 (75,98%) |
+| Cobertura JaCoCo acumulada de linhas | 2.100/2.375 (88,42%) |
+| PIT no mesmo recorte de três classes | 143/160 (89,38%) |
+
+No recorte comparável sem Docker, a cobertura de ramos foi de 573/753 para 633/870. O merge aumentou o total de ramos instrumentados e a quantidade de ramos cobertos. Spotless, Checkstyle e PMD passaram. A comparação PIT preservou os mesmos 143 mutantes detectados.

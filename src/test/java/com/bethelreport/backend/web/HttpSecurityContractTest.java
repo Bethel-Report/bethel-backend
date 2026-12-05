@@ -72,6 +72,7 @@ class HttpSecurityContractTest {
       "GET | /api/bethels/10/administrators | COUNCIL | 403",
       "GET | /api/bethels/10/administrators | MEMBER | 403", "GET | /api/forms | ANONYMOUS | 401",
       "GET | /api/forms | COUNCIL | 403", "GET | /api/forms | MEMBER | 403",
+      "GET | /api/forms/published | MEMBER | 403", "GET | /api/forms/published/1 | MEMBER | 403",
       "GET | /api/invitations | ANONYMOUS | 401", "GET | /api/invitations | NOT_ADMITTED | 403",
       "POST | /api/invitations | MEMBER | 403", "GET | /api/notifications | ANONYMOUS | 401",
       "GET | /api/notifications/unread-count | ANONYMOUS | 401",
@@ -149,9 +150,9 @@ class HttpSecurityContractTest {
   void exposesUnreadNotificationThroughListDetailAndReadContracts() throws Exception {
     var time = LocalDateTime.of(2026, 11, 1, 12, 0);
     var unread = new NotificationResponse(8L, "Aviso", "Conteudo", NotificationType.FORM, 3L, null,
-        time, false, null);
+        time, false, null, 18L);
     var read = new NotificationResponse(8L, "Aviso", "Conteudo", NotificationType.FORM, 3L, null,
-        time, true, time);
+        time, true, time, 18L);
     when(admission.admittedUser(any())).thenReturn(true);
     when(notifications.list(any(), eq(0), eq(20))).thenReturn(new PageImpl<>(List.of(unread)));
     when(notifications.countUnread(any())).thenReturn(1L);
@@ -166,6 +167,7 @@ class HttpSecurityContractTest {
         .andExpect(status().isOk()).andExpect(jsonPath("$.seen").value(false));
     mvc.perform(request(HttpMethod.PATCH, "/api/notifications/8/read").with(jwt()))
         .andExpect(status().isOk()).andExpect(jsonPath("$.seen").value(true))
+        .andExpect(jsonPath("$.userNotificationId").value(18))
         .andExpect(jsonPath("$.readAt").exists());
   }
 

@@ -16,9 +16,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.bethelreport.backend.forms.dtos.FormFieldResponse;
 import com.bethelreport.backend.forms.dtos.FormResponse;
+import com.bethelreport.backend.forms.dtos.PublishedFormDetailsResponse;
+import com.bethelreport.backend.forms.dtos.PublishedFormResponse;
 import com.bethelreport.backend.forms.entities.FormFieldType;
 import com.bethelreport.backend.forms.entities.FormStatus;
 import com.bethelreport.backend.forms.services.FormService;
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.permissions.entities.Permission;
 import com.bethelreport.backend.permissions.entities.Role;
 import com.bethelreport.backend.permissions.repositories.PermissionRepository;
@@ -30,6 +33,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -49,6 +53,10 @@ class FormControllerTest {
   @BeforeEach
   void setUpAuthorization() {
     when(admissionService.admittedUser(any())).thenReturn(true);
+    var council = new Permission();
+    council.setRole(Role.CONSELHO_DE_BETHEL);
+    when(permissionRepository.findByUserEmail("council@example.com"))
+        .thenReturn(Optional.of(council));
     when(permissionRepository.findByUserEmail("gc@example.com"))
         .thenReturn(Optional.of(grandCouncilPermission()));
   }
@@ -66,9 +74,10 @@ class FormControllerTest {
 
   @Test
   void listsFormsWithGrandeConselho() throws Exception {
-    when(formService.findAll()).thenReturn(List.of(formResponse()));
+    when(formService.findAll(Pagination.request(0, 20)))
+        .thenReturn(new PageImpl<>(List.of(formResponse()), Pagination.request(0, 20), 1));
     mvc.perform(get(BASE).with(admittedJwt())).andExpect(status().isOk())
-        .andExpect(jsonPath("$[0].name").value("Relatório Anual 2026"));
+        .andExpect(jsonPath("$.content[0].name").value("Relatório Anual 2026"));
   }
 
   @Test
@@ -95,23 +104,41 @@ class FormControllerTest {
   }
 
   @Test
-  void publishesFormWithGrandeConselho() throws Exception {
+  void publishesAndClosesFormWithGrandeConselho() throws Exception {
     FormResponse published = new FormResponse(1L, "Relatório Anual 2026", null, 2026,
         FormStatus.PUBLISHED, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 3, 31), null, 1, true,
         List.of(), LocalDateTime.now(), LocalDateTime.now());
     when(formService.publish(1L)).thenReturn(published);
     mvc.perform(patch(BASE + "/1/publish").with(admittedJwt())).andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("PUBLISHED"));
-  }
 
-  @Test
-  void closesFormWithGrandeConselho() throws Exception {
     FormResponse closed = new FormResponse(1L, "Relatório Anual 2026", null, 2026,
         FormStatus.CLOSED, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 3, 31), null, 1, true,
         List.of(), LocalDateTime.now(), LocalDateTime.now());
     when(formService.close(1L)).thenReturn(closed);
     mvc.perform(patch(BASE + "/1/close").with(admittedJwt())).andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("CLOSED"));
+  }
+
+  @Test
+  void conselhoCanListAndReadPublishedForm() throws Exception {
+    var pageable = Pagination.request(1, 5);
+    var published = new PublishedFormResponse(1L, "Relatório Anual 2026", null, 2026,
+        LocalDate.of(2026, 1, 1), LocalDate.of(2026, 3, 31), true);
+    when(formService.findPublished(pageable))
+        .thenReturn(new PageImpl<>(List.of(published), pageable, 6));
+
+    mvc.perform(get(BASE + "/published").param("page", "1").param("size", "5")
+        .with(admittedJwt("council@example.com"))).andExpect(status().isOk())
+        .andExpect(jsonPath("$.number").value(1))
+        .andExpect(jsonPath("$.content[0].name").value("Relatório Anual 2026"));
+
+    when(formService.findPublishedById(1L))
+        .thenReturn(new PublishedFormDetailsResponse(published, formResponse().fields()));
+
+    mvc.perform(get(BASE + "/published/1").with(admittedJwt("council@example.com")))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.form.openForResponses").value(true))
+        .andExpect(jsonPath("$.fields[0].label").value("Reuniões realizadas"));
   }
 
   @Test
@@ -132,7 +159,11 @@ class FormControllerTest {
   }
 
   private RequestPostProcessor admittedJwt() {
-    return jwt().jwt(token -> token.claim("email", "gc@example.com"));
+    return admittedJwt("gc@example.com");
+  }
+
+  private RequestPostProcessor admittedJwt(String email) {
+    return jwt().jwt(token -> token.claim("email", email));
   }
 
   private FormResponse formResponse() {
