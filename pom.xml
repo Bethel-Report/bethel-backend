@@ -334,6 +334,9 @@
     <profiles>
         <profile>
             <id>mutation</id>
+            <properties>
+                <jacoco.skip>true</jacoco.skip>
+            </properties>
             <build>
                 <plugins>
                     <plugin>
@@ -355,6 +358,9 @@
                                 <param>com.bethelreport.backend.message.*</param>
                                 <param>com.bethelreport.backend.permissions.*</param>
                                 <param>com.bethelreport.backend.publications.*</param>
+                                <param>com.bethelreport.backend.reports.*</param>
+                                <param>com.bethelreport.backend.reportgeneration.*</param>
+                                <param>com.bethelreport.backend.notifications.*</param>
                                 <param>com.bethelreport.backend.storage.*</param>
                                 <param>com.bethelreport.backend.transactions.*</param>
                                 <param>com.bethelreport.backend.users.*</param>
