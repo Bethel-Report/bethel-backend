@@ -1,7 +1,5 @@
 package com.bethelreport.backend.invitations.services;
 
-import org.junit.jupiter.params.provider.ValueSource;
-import org.junit.jupiter.params.ParameterizedTest;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -277,32 +275,32 @@ class InvitationServiceTest {
     verify(invitationRepository).delete(invitation);
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void rejectsReadOrRevocationOfMissingInvitation(boolean revoke) {
-    var error = assertThrows(InvitationNotFoundException.class, () -> readOrRevoke(99L, revoke));
-    assertEquals("Convite não encontrado com id: 99", error.getMessage());
+  @Test
+  void missingInvitationCannotBeReadOrRevoked() {
+    org.junit.jupiter.api.Assertions.assertAll(
+        () -> assertMissing(() -> invitationService.getInvitationById(99L, authentication)),
+        () -> assertMissing(() -> invitationService.revokeInvitation(99L, authentication)));
     verify(invitationRepository, never()).delete(any());
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void rejectsReadOrRevocationOfInvitationFromAnotherBethel(boolean revoke) {
+  @Test
+  void foreignInvitationCannotBeReadOrRevoked() {
     Invitation invitation = buildInvitation(1L, "a@example.com", InvitationStatus.PENDING, 20L,
         Role.MEMBRO_ATIVO);
     when(invitationRepository.findById(1L)).thenReturn(Optional.of(invitation));
     when(authorizationService.canManageBethel(eq(20L), eq(authentication))).thenReturn(false);
 
-    assertThrows(AccessDeniedException.class, () -> readOrRevoke(1L, revoke));
+    org.junit.jupiter.api.Assertions.assertAll(
+        () -> assertThrows(AccessDeniedException.class,
+            () -> invitationService.getInvitationById(1L, authentication)),
+        () -> assertThrows(AccessDeniedException.class,
+            () -> invitationService.revokeInvitation(1L, authentication)));
     verify(invitationRepository, never()).delete(any());
   }
 
-  private void readOrRevoke(long id, boolean revoke) {
-    if (revoke) {
-      invitationService.revokeInvitation(id, authentication);
-    } else {
-      invitationService.getInvitationById(id, authentication);
-    }
+  private void assertMissing(org.junit.jupiter.api.function.Executable action) {
+    var error = assertThrows(InvitationNotFoundException.class, action);
+    assertEquals("Convite não encontrado com id: 99", error.getMessage());
   }
 
   private void completeRollback() {

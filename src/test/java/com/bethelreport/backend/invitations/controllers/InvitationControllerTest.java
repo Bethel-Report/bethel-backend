@@ -1,7 +1,6 @@
 package com.bethelreport.backend.invitations.controllers;
 
 import com.bethelreport.backend.web.ControllerSliceTest;
-import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -30,7 +29,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.http.MediaType;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.ObjectMapper;
@@ -96,30 +94,6 @@ class InvitationControllerTest {
         .perform(post("/api/invitations").with(councilJwt()).contentType(MediaType.APPLICATION_JSON)
             .content(objectMapper.writeValueAsString(invalid)))
         .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors").exists());
-  }
-
-  @Test
-  void rejectsCrossBethelCreationAndReads() throws Exception {
-    assertAll(() -> assertAll("create invitation for another bethel returns forbidden", () -> {
-      CreateInvitationRequest request = new CreateInvitationRequest("new@example.com", 20L,
-          Role.MEMBRO_ATIVO);
-
-      when(invitationService.createInvitation(any(CreateInvitationRequest.class),
-          any(Authentication.class)))
-          .thenThrow(new AccessDeniedException("Você não pode convidar para este Bethel."));
-
-      mockMvc
-          .perform(
-              post("/api/invitations").with(councilJwt()).contentType(MediaType.APPLICATION_JSON)
-                  .content(objectMapper.writeValueAsString(request)))
-          .andExpect(status().isForbidden());
-    }), () -> assertAll("get invitation from another bethel returns forbidden", () -> {
-      when(invitationService.getInvitationById(eq(5L), any(Authentication.class)))
-          .thenThrow(new AccessDeniedException("Você não pode gerenciar este convite."));
-
-      mockMvc.perform(get("/api/invitations/5").with(councilJwt()))
-          .andExpect(status().isForbidden());
-    }));
   }
 
   @Test

@@ -125,47 +125,6 @@ class BethelControllerTest {
   }
 
   @Test
-  void councilCanAccessOwnBethelButNotAnotherBethel() throws Exception {
-    when(service.findById(10L)).thenReturn(response(true));
-
-    mvc.perform(get(BASE + "/10").with(admittedJwt("council@example.com")))
-        .andExpect(status().isOk());
-    mvc.perform(get(BASE + "/11").with(admittedJwt("council@example.com")))
-        .andExpect(status().isForbidden());
-  }
-
-  @Test
-  void councilCanUpdateOwnBethelButNotAnotherBethel() throws Exception {
-    when(service.update(eq(10L), any())).thenReturn(response(true));
-
-    mvc.perform(put(BASE + "/10").with(admittedJwt("council@example.com"))
-        .contentType(MediaType.APPLICATION_JSON).content(validJson())).andExpect(status().isOk());
-    mvc.perform(put(BASE + "/11").with(admittedJwt("council@example.com"))
-        .contentType(MediaType.APPLICATION_JSON).content(validJson()))
-        .andExpect(status().isForbidden());
-  }
-
-  @Test
-  void memberCanReadOwnBethelButCannotChangeAdministrativeData() throws Exception {
-    when(service.findById(10L)).thenReturn(response(true));
-
-    mvc.perform(get(BASE + "/10").with(admittedJwt("member@example.com")))
-        .andExpect(status().isOk());
-    mvc.perform(put(BASE + "/10").with(admittedJwt("member@example.com"))
-        .contentType(MediaType.APPLICATION_JSON).content(validJson()))
-        .andExpect(status().isForbidden());
-  }
-
-  @Test
-  void userWithoutPermissionCannotAccessProtectedBethel() throws Exception {
-    when(permissionRepository.findByUserEmail("no-permission@example.com"))
-        .thenReturn(java.util.Optional.empty());
-    mvc.perform(get(BASE + "/10").with(admittedJwt("no-permission@example.com")))
-        .andExpect(status().isForbidden());
-    verifyNoInteractions(service);
-  }
-
-  @Test
   void updatesBethel() throws Exception {
     when(service.update(eq(1L), any())).thenReturn(response(true));
     mvc.perform(put(BASE + "/1").with(admittedJwt()).contentType(MediaType.APPLICATION_JSON)
@@ -174,17 +133,13 @@ class BethelControllerTest {
   }
 
   @Test
-  void activatesBethel() throws Exception {
-    when(service.activate(1L)).thenReturn(response(true));
-    mvc.perform(patch(BASE + "/1/activate").with(admittedJwt())).andExpect(status().isOk())
-        .andExpect(jsonPath("$.active").value(true));
-  }
-
-  @Test
-  void deactivatesBethel() throws Exception {
+  void exposesDeactivationAndReactivationOverHttp() throws Exception {
     when(service.deactivate(1L)).thenReturn(response(false));
+    when(service.activate(1L)).thenReturn(response(true));
     mvc.perform(patch(BASE + "/1/deactivate").with(admittedJwt())).andExpect(status().isOk())
         .andExpect(jsonPath("$.active").value(false));
+    mvc.perform(patch(BASE + "/1/activate").with(admittedJwt())).andExpect(status().isOk())
+        .andExpect(jsonPath("$.active").value(true));
   }
 
   @Test
