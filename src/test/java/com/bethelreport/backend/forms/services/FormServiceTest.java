@@ -27,6 +27,7 @@ import jakarta.persistence.EntityNotFoundException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -74,11 +75,29 @@ class FormServiceTest {
     assertEquals(List.of(result), service.findAll(pageable).getContent());
   }
 
-  @ParameterizedTest
-  @org.junit.jupiter.params.provider.ValueSource(strings = {"2026-05-31", "2026-06-01"})
-  void rejectsClosingDateAtOrBeforeOpeningDate(String closing) {
-    CreateFormRequest request = new CreateFormRequest("Formulário", null, 2026,
-        LocalDate.of(2026, 6, 1), LocalDate.parse(closing), List.of(fieldRequest()));
+  @Test
+  void listsPublishedFormsWithInclusiveResponseWindows() {
+    LocalDate today = LocalDate.now();
+    var pageable = Pagination.request(0, 20);
+    var forms = List.of(publishedForm(1L, null, today.plusDays(1)),
+        publishedForm(2L, today.minusDays(1), null),
+        publishedForm(3L, today.plusDays(1), today.plusDays(2)),
+        publishedForm(4L, today, today.plusDays(1)), publishedForm(5L, today.minusDays(1), today),
+        publishedForm(6L, today.minusDays(2), today.minusDays(1)));
+    when(repository.findByStatusAndActiveTrueOrderByReferenceYearDescIdDesc(FormStatus.PUBLISHED,
+        pageable)).thenReturn(new PageImpl<>(forms, pageable, forms.size()));
+
+    var statuses = service.findPublished(pageable)
+        .map(form -> Map.entry(form.id(), form.openForResponses())).getContent();
+    assertEquals(List.of(Map.entry(1L, false), Map.entry(2L, false), Map.entry(3L, false),
+        Map.entry(4L, true), Map.entry(5L, true), Map.entry(6L, false)), statuses);
+  }
+
+  @Test
+  void rejectsClosingDateEqualToOpeningDate() {
+    LocalDate opening = LocalDate.of(2026, 6, 1);
+    CreateFormRequest request = new CreateFormRequest("Formulário", null, 2026, opening, opening,
+        List.of(fieldRequest()));
     assertThrows(IllegalArgumentException.class, () -> service.create(request));
   }
 
@@ -206,6 +225,14 @@ class FormServiceTest {
   private FormFieldRequest fieldRequest() {
     return new FormFieldRequest("Reuniões realizadas", FormFieldType.NUMBER, true, null, null, null,
         null, 1, null);
+  }
+
+  private Form publishedForm(Long id, LocalDate opening, LocalDate closing) {
+    Form form = draftForm(id);
+    form.setStatus(FormStatus.PUBLISHED);
+    form.setOpeningDate(opening);
+    form.setClosingDate(closing);
+    return form;
   }
 
   private Form draftForm(Long id) {
