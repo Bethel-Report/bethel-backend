@@ -21,6 +21,8 @@ import com.bethelreport.backend.forms.entities.FormFieldType;
 import com.bethelreport.backend.forms.entities.FormStatus;
 import com.bethelreport.backend.forms.mappers.FormMapper;
 import com.bethelreport.backend.forms.repositories.FormRepository;
+import com.bethelreport.backend.pagination.Pagination;
+import org.springframework.data.domain.PageImpl;
 import jakarta.persistence.EntityNotFoundException;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -64,11 +66,12 @@ class FormServiceTest {
     var saved = org.mockito.ArgumentCaptor.forClass(Form.class);
     verify(repository).save(saved.capture());
     when(repository.findById(result.id())).thenReturn(Optional.of(saved.getValue()));
-    when(repository.findAllByOrderByReferenceYearDescIdDesc())
-        .thenReturn(List.of(saved.getValue()));
+    var pageable = Pagination.request(0, 20);
+    when(repository.findAllByOrderByReferenceYearDescIdDesc(pageable))
+        .thenReturn(new PageImpl<>(List.of(saved.getValue()), pageable, 1));
 
     assertEquals(result, service.findById(result.id()));
-    assertEquals(List.of(result), service.findAll());
+    assertEquals(List.of(result), service.findAll(pageable).getContent());
   }
 
   @ParameterizedTest

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.bethelreport.backend.bethel.entities.Bethel;
 import com.bethelreport.backend.bethel.repositories.BethelRepository;
+import com.bethelreport.backend.TestcontainersConfiguration;
 import com.bethelreport.backend.permissions.entities.Permission;
 import com.bethelreport.backend.permissions.entities.Role;
 import com.bethelreport.backend.permissions.repositories.PermissionRepository;
@@ -21,28 +22,13 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Import;
 import org.springframework.transaction.annotation.Transactional;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.postgresql.PostgreSQLContainer;
-import org.testcontainers.rabbitmq.RabbitMQContainer;
-import org.testcontainers.utility.DockerImageName;
 
-@Testcontainers
+@Import(TestcontainersConfiguration.class)
 @SpringBootTest
 class NotificationRepositoryTest {
   private static final String SYSTEM_ADMIN_EMAIL = "admin@bethelreport.local";
-
-  @Container
-  @ServiceConnection
-  private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(
-      DockerImageName.parse("postgres:latest"));
-
-  @Container
-  @ServiceConnection
-  private static final RabbitMQContainer RABBIT = new RabbitMQContainer(
-      DockerImageName.parse("rabbitmq:latest"));
 
   @Autowired
   private NotificationRepository notificationRepository;

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.bethelreport.backend.bethel.entities.Bethel;
 import com.bethelreport.backend.bethel.repositories.BethelRepository;
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.transactions.entities.FinancialTransaction;
 import com.bethelreport.backend.transactions.entities.TransactionType;
 import com.bethelreport.backend.transactions.repositories.TransactionFilters;
@@ -18,6 +19,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
@@ -53,6 +55,39 @@ class TransactionRepositoryTest {
   @Autowired
   private EntityManager entityManager;
 
+  @BeforeEach
+  void seedAuditSystemActor() {
+    AuditTestFixtures.ensureSystemActor(users);
+  }
+
+  @Test
+  void listsBethelsWithOptionalNameAndActiveFilters() {
+    entityManager
+        .createNativeQuery(
+            """
+                INSERT INTO bethels (id, number, name, city, address, email, sponsoring_lodge, active)
+                VALUES (1, 8100, 'Bethel 8100', 'Fortaleza', 'Rua teste', '8100@test.com', 'Loja teste', true),
+                       (8101, 8101, 'Bethel 8101', 'Fortaleza', 'Rua teste', '8101@test.com', 'Loja teste', true),
+                       (8102, 8102, 'Bethel 8102', 'Fortaleza', 'Rua teste', '8102@test.com', 'Loja teste', false)
+                """)
+        .executeUpdate();
+    Bethel active = bethels.findById(8101L).orElseThrow();
+    Bethel inactive = bethels.findById(8102L).orElseThrow();
+
+    var firstPage = bethels.findByFilters(null, null, Pagination.request(0, 1));
+    assertEquals(List.of(active), firstPage.getContent());
+    assertEquals(2, firstPage.getTotalElements());
+    assertEquals(2, firstPage.getTotalPages());
+    assertTrue(
+        bethels.findByFilters(null, true, Pagination.request(0, 20)).getContent().contains(active));
+    assertFalse(bethels.findByFilters(null, true, Pagination.request(0, 20)).getContent()
+        .contains(inactive));
+    assertEquals(List.of(active),
+        bethels.findByFilters("ETHEL 8101", null, Pagination.request(0, 20)).getContent());
+    assertEquals(List.of(inactive),
+        bethels.findByFilters("bEthel 810_", false, Pagination.request(0, 20)).getContent());
+  }
+
   @Test
   void persistsFiltersUpdatesAndDeletesWithBethelIsolation() {
     Bethel first = bethel(8101);
@@ -72,6 +107,23 @@ class TransactionRepositoryTest {
     transaction(second, author, TransactionType.RECEITA, date);
     entityManager.flush();
     entityManager.clear();
+
+    var totals = repository.sumByFilters(null, null, date, date);
+    assertEquals(new BigDecimal("20.20"), totals.income());
+    assertEquals(new BigDecimal("10.10"), totals.expenses());
+    var bethelTotals = repository.sumByFilters(first.getId(), null, date, date);
+    assertEquals(new BigDecimal("10.10"), bethelTotals.income());
+    assertEquals(new BigDecimal("10.10"), bethelTotals.expenses());
+    var filteredTotals = repository.sumByFilters(null, TransactionType.RECEITA, null, date);
+    assertEquals(new BigDecimal("30.30"), filteredTotals.income());
+    assertEquals(0, filteredTotals.expenses().signum());
+    var emptyTotals = repository.sumByFilters(null, null, date.plusDays(2), null);
+    assertEquals(0, emptyTotals.income().signum());
+    assertEquals(0, emptyTotals.expenses().signum());
+    var globalPage = repository.findAll(TransactionFilters.by(null, null, date, date),
+        PageRequest.of(0, 1));
+    assertEquals(3, globalPage.getTotalElements());
+    assertEquals(1, globalPage.getNumberOfElements());
 
     assertEquals(4,
         repository.findAll(TransactionFilters.by(first.getId(), null, null, null)).size());

@@ -15,6 +15,8 @@ import jakarta.persistence.EntityNotFoundException;
 import jakarta.transaction.Transactional;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -53,7 +55,7 @@ public class PermissionService {
   }
 
   @Transactional
-  public List<PermissionResponse> findAdministratorsByBethelId(Long bethelId) {
+  public Page<PermissionResponse> findAdministratorsByBethelId(Long bethelId, Pageable pageable) {
     if (!authorizationService
         .isGrandeConselho(SecurityContextHolder.getContext().getAuthentication())) {
       throw new AccessDeniedException("Apenas o Grande Conselho pode consultar responsáveis");
@@ -61,10 +63,8 @@ public class PermissionService {
     if (!bethelRepository.existsById(bethelId)) {
       throw new EntityNotFoundException("Bethel não encontrado");
     }
-    return permissionRepository
-        .findAllByBethelIdAndRoleAndActiveTrueAndUserActiveTrueOrderByIdAsc(bethelId,
-            Role.CONSELHO_DE_BETHEL)
-        .stream().map(permissionMapper::toResponse).toList();
+    return permissionRepository.findAllByBethelIdAndRoleAndActiveTrueAndUserActiveTrueOrderByIdAsc(
+        bethelId, Role.CONSELHO_DE_BETHEL, pageable).map(permissionMapper::toResponse);
   }
 
   public PermissionResponse findByUserId(Long userId) {
@@ -114,7 +114,10 @@ public class PermissionService {
 
   @Transactional
   public void deactivateByUserId(Long userId) {
-    permissionRepository.findByUserId(userId).ifPresent(this::deactivatePermission);
+    Permission permission = permissionRepository.findByUserId(userId)
+        .orElseThrow(() -> new EntityNotFoundException("Permissão não encontrada"));
+    permission.setActive(false);
+    permissionRepository.save(permission);
   }
 
   @Transactional

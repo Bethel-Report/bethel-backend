@@ -1,5 +1,6 @@
 package com.bethelreport.backend.publications.controllers;
 
+import com.bethelreport.backend.publications.dtos.PublicationDetailResponse;
 import com.bethelreport.backend.publications.dtos.PublicationPage;
 import com.bethelreport.backend.publications.dtos.PublicationRequest;
 import com.bethelreport.backend.publications.dtos.PublicationResponse;
@@ -45,13 +46,14 @@ public class PublicationController {
       @RequestParam(defaultValue = "DESC") Sort.Direction order,
       @RequestParam(required = false) Long bethelId,
       @RequestParam(required = false) PublicationType type,
+      @RequestParam(required = false) String title,
       @RequestParam(defaultValue = "false") boolean management, Authentication authentication) {
     return PublicationPage
-        .from(service.list(page, size, order, bethelId, type, management, authentication));
+        .from(service.list(page, size, order, bethelId, type, title, management, authentication));
   }
 
   @GetMapping("/{id}")
-  public PublicationResponse get(@PathVariable Long id,
+  public PublicationDetailResponse get(@PathVariable Long id,
       @RequestParam(defaultValue = "false") boolean management, Authentication authentication) {
     return service.get(id, management, authentication);
   }

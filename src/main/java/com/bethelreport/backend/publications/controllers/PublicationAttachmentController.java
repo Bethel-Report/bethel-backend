@@ -1,8 +1,9 @@
 package com.bethelreport.backend.publications.controllers;
 
+import com.bethelreport.backend.pagination.PageResponse;
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.publications.dtos.AttachmentResponse;
 import com.bethelreport.backend.publications.services.PublicationAttachmentService;
-import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -35,9 +36,11 @@ public class PublicationAttachmentController {
   }
 
   @GetMapping
-  public List<AttachmentResponse> list(@PathVariable Long id,
+  public PageResponse<AttachmentResponse> list(@PathVariable Long id,
+      @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size,
       @RequestParam(defaultValue = "false") boolean management, Authentication authentication) {
-    return service.list(id, management, authentication);
+    return PageResponse
+        .from(service.list(id, management, authentication, Pagination.request(page, size)));
   }
 
   @GetMapping("/{attachmentId}")

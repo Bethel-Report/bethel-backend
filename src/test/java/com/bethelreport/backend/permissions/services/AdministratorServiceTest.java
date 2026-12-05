@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import com.bethelreport.backend.bethel.entities.Bethel;
 import com.bethelreport.backend.bethel.repositories.BethelRepository;
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.permissions.dtos.CreatePermissionRequest;
 import com.bethelreport.backend.permissions.dtos.UpdatePermissionRequest;
 import com.bethelreport.backend.permissions.entities.Permission;
@@ -31,6 +32,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mapstruct.factory.Mappers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -169,19 +172,25 @@ class AdministratorServiceTest {
   void listsActiveAdministrators() {
     when(bethels.existsById(10L)).thenReturn(true);
     when(permissions.findAllByBethelIdAndRoleAndActiveTrueAndUserActiveTrueOrderByIdAsc(10L,
-        Role.CONSELHO_DE_BETHEL)).thenReturn(List.of(existing));
-    assertEquals(1L, service.findAdministratorsByBethelId(10L).getFirst().userId());
+        Role.CONSELHO_DE_BETHEL, Pagination.request(0, 20)))
+        .thenReturn(new PageImpl<>(List.of(existing), Pagination.request(0, 20), 1));
+    assertEquals(1L, service.findAdministratorsByBethelId(10L, Pagination.request(0, 20))
+        .getContent().getFirst().userId());
   }
 
   @Test
   void listsEmptyBethel() {
     when(bethels.existsById(10L)).thenReturn(true);
-    assertTrue(service.findAdministratorsByBethelId(10L).isEmpty());
+    when(permissions.findAllByBethelIdAndRoleAndActiveTrueAndUserActiveTrueOrderByIdAsc(10L,
+        Role.CONSELHO_DE_BETHEL, Pagination.request(0, 20)))
+        .thenReturn(Page.empty(Pagination.request(0, 20)));
+    assertTrue(service.findAdministratorsByBethelId(10L, Pagination.request(0, 20)).isEmpty());
   }
 
   @Test
   void rejectsListingUnknownBethel() {
-    assertThrows(EntityNotFoundException.class, () -> service.findAdministratorsByBethelId(10L));
+    assertThrows(EntityNotFoundException.class,
+        () -> service.findAdministratorsByBethelId(10L, Pagination.request(0, 20)));
   }
 
   @ParameterizedTest
@@ -195,7 +204,8 @@ class AdministratorServiceTest {
     assertThrows(AccessDeniedException.class, () -> service.delete(2L));
     assertThrows(AccessDeniedException.class, () -> service.activate(2L));
     assertThrows(AccessDeniedException.class, () -> service.deactivate(2L));
-    assertThrows(AccessDeniedException.class, () -> service.findAdministratorsByBethelId(10L));
+    assertThrows(AccessDeniedException.class,
+        () -> service.findAdministratorsByBethelId(10L, Pagination.request(0, 20)));
     verify(permissions, never()).save(any());
     verify(permissions, never()).delete(any(Permission.class));
   }

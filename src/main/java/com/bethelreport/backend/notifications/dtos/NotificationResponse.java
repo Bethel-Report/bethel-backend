@@ -5,5 +5,5 @@ import java.time.LocalDateTime;
 
 public record NotificationResponse(Long id, String title, String content,
     NotificationType sourceType, Long resourceId, Long bethelId, LocalDateTime createdAt,
-    boolean seen, LocalDateTime readAt) {
+    boolean seen, LocalDateTime readAt, Long userNotificationId) {
 }
