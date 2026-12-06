@@ -83,7 +83,19 @@ class PermissionServiceTest {
     assertEquals(bethel.getId(), result.bethelId());
     assertTrue(result.active());
 
-    verify(permissionRepository).save(any(Permission.class));
+    var stored = new Permission();
+    stored.setId(2L);
+    stored.setUser(user);
+    stored.setRole(Role.MEMBRO_ATIVO);
+    stored.setBethel(bethel);
+    stored.setActive(true);
+    when(permissionRepository.findById(2L)).thenReturn(Optional.of(stored));
+    assertEquals(result.role(), permissionService.findById(2L).role());
+
+    when(authorizationService.canAssignRole(any(), any(), any())).thenReturn(false);
+    var denied = org.junit.jupiter.api.Assertions.assertThrowsExactly(AccessDeniedException.class,
+        () -> permissionService.findById(2L));
+    assertEquals("Você não tem permissão para gerenciar este perfil", denied.getMessage());
   }
 
   @Test

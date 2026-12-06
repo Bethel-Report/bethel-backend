@@ -2,10 +2,6 @@ package com.bethelreport.backend;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 
 import com.bethelreport.backend.bethel.entities.Bethel;
 import com.bethelreport.backend.bethel.repositories.BethelRepository;
@@ -20,7 +16,6 @@ import com.bethelreport.backend.publications.repositories.PublicationAttachmentR
 import com.bethelreport.backend.publications.repositories.PublicationRepository;
 import com.bethelreport.backend.publications.services.PublicationAccess;
 import com.bethelreport.backend.publications.services.PublicationDeletionService;
-import com.bethelreport.backend.storage.MinioStorage;
 import com.bethelreport.backend.storage.StorageDeletionQueue;
 import com.bethelreport.backend.users.entities.User;
 import com.bethelreport.backend.users.repositories.UserRepository;
@@ -45,7 +40,6 @@ import org.springframework.data.domain.Sort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
-import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -81,8 +75,7 @@ class PublicationRepositoryTest {
   }
 
   @Test
-  @Transactional
-  void feedFiltersAudienceAndPeriodInDatabaseAndPaginatesInBothDirections() {
+  void publicationAppearsInScopedFeedAndDeletionRemovesItWithItsAttachments() {
     String suffix = UUID.randomUUID().toString();
     User author = userRepository.save(createUser("Author", suffix, true));
     User reader = userRepository.save(createUser("Reader", suffix, true));
@@ -169,20 +162,17 @@ class PublicationRepositoryTest {
     }
     assertEquals(0, publications.findFeed(false, false, excluded.getId(), reader.getId(), now, null,
         PublicationType.ACTIVITY, null, ascending).getTotalElements());
+
+    deleteVisiblePublication(author, own, local, suffix);
   }
 
-  @Test
-  void deletingPublicationPersistsCleanupAndRemovesAttachmentsAndAudienceLinks() {
-    String suffix = UUID.randomUUID().toString();
-    User author = userRepository.save(createUser("Author", suffix, true));
-    Bethel owner = bethelRepository.save(createBethel(903, suffix));
+  private void deleteVisiblePublication(User author, Bethel owner, Publication publication,
+      String suffix) {
     Permission permission = new Permission();
     permission.setUser(author);
     permission.setBethel(owner);
     permission.setRole(Role.CONSELHO_DE_BETHEL);
     permissions.saveAndFlush(permission);
-    Publication publication = save(author, owner, PublicationAudience.BETHELS,
-        Set.of(owner.getId()), Set.of());
     PublicationAttachment attachment = new PublicationAttachment();
     attachment.setPublication(publication);
     attachment.setObjectKey("documentos/publicacoes/" + suffix);
@@ -192,7 +182,6 @@ class PublicationRepositoryTest {
     attachment.setCreatedAt(LocalDateTime.now());
     attachments.saveAndFlush(attachment);
     JdbcTemplate jdbc = new JdbcTemplate(dataSource);
-    MinioStorage storage = mock(MinioStorage.class);
     PublicationDeletionService deletion = new PublicationDeletionService(publications, attachments,
         new PublicationAccess(permissions), new StorageDeletionQueue(jdbc));
     Jwt jwt = Jwt.withTokenValue("test").header("alg", "none").claim("email", author.getEmail())
@@ -208,7 +197,6 @@ class PublicationRepositoryTest {
     assertEquals(1,
         jdbc.queryForObject("SELECT count(*) FROM storage_deletions WHERE object_key = ?",
             Integer.class, attachment.getObjectKey()));
-    verify(storage, never()).delete(any());
   }
 
   private Publication save(User author, Bethel bethel, PublicationAudience audience,

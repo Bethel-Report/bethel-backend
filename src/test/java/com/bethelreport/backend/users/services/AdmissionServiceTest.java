@@ -4,11 +4,13 @@ import org.junit.jupiter.params.provider.CsvSource;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentCaptor.forClass;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.bethelreport.backend.bethel.entities.Bethel;
@@ -28,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.mapstruct.factory.Mappers;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.oauth2.jwt.Jwt;
 
 class AdmissionServiceTest {
@@ -57,6 +60,20 @@ class AdmissionServiceTest {
     savedUser.setName(request.name());
     when(invitationRepository.findByEmailForUpdate(email)).thenReturn(Optional.of(invitation));
     when(userRepository.save(any(User.class))).thenReturn(savedUser);
+
+    var denied = assertThrowsExactly(AccessDeniedException.class,
+        () -> admissionService.complete(jwt(email, false), request));
+    assertEquals("O email não foi verificado.", denied.getMessage());
+    assertEquals(InvitationStatus.PENDING, invitation.getStatus());
+    verifyNoInteractions(userRepository, permissionRepository, invitationRepository);
+
+    var unrelatedIdentity = Jwt.withTokenValue("test-token").header("alg", "none")
+        .subject("different-identity").claim("email", email).claim("email_verified", true).build();
+    var wrongIdentity = assertThrowsExactly(AccessDeniedException.class,
+        () -> admissionService.complete(unrelatedIdentity, request));
+    assertEquals("Este convite não pertence ao usuário autenticado.", wrongIdentity.getMessage());
+    assertEquals(InvitationStatus.PENDING, invitation.getStatus());
+    verifyNoInteractions(userRepository, permissionRepository);
 
     var response = admissionService.complete(token, request);
 

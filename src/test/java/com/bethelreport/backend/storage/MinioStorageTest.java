@@ -12,7 +12,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 class MinioStorageTest {
   @Test
-  void reportsClientFailuresAsUnavailable() throws Exception {
+  void reportsMissingCredentialsAndClientFailuresAsUnavailable() throws Exception {
     var storage = new MinioStorage("http://localhost:9000", "", "", "files");
     var client = mock(MinioClient.class);
     ReflectionTestUtils.setField(storage, "client", client);
@@ -28,6 +28,15 @@ class MinioStorageTest {
         () -> assertUnavailable(failure, () -> storage.download("key")),
         () -> assertUnavailable(failure, () -> storage.delete("key")));
     verify(client, never()).putObject(any(PutObjectArgs.class));
+
+    for (String[] credentials : new String[][]{{"access", " "}, {" ", "secret"}}) {
+      var unconfigured = new MinioStorage("http://localhost:9000", credentials[0], credentials[1],
+          "files");
+      var error = assertThrowsExactly(ResponseStatusException.class,
+          () -> unconfigured.download("key"), credentials[0] + "/" + credentials[1]);
+      assertEquals(HttpStatus.SERVICE_UNAVAILABLE, error.getStatusCode());
+      assertEquals("Armazenamento de arquivos não configurado.", error.getReason());
+    }
   }
 
   private void assertUnavailable(IllegalStateException cause,

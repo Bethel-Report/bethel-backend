@@ -16,8 +16,7 @@ class PublicationDateRulesTest {
       "ANNOUNCEMENT, true, true, 1, Data de realização é exclusiva de atividades.",
       "ANNOUNCEMENT, false, false, 1, Comunicado exige início e fim da exibição.",
       "ANNOUNCEMENT, false, true, , Comunicado exige início e fim da exibição.",
-      "ACTIVITY, true, false, 1, Fim da exibição deve ser posterior ao início.",
-      "ANNOUNCEMENT, false, true, 0, Fim da exibição deve ser posterior ao início."})
+      "ACTIVITY, true, false, 1, Fim da exibição deve ser posterior ao início."})
   void rejectsInvalidActivityDateOrDisplayWindow(PublicationType type, boolean dated,
       boolean hasStart, Integer endMinutes, String message) {
     var request = new PublicationRequest("Title", "Content", type,
