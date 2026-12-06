@@ -195,3 +195,7 @@ volumes:
   minio_data:
   postgres_data:
   keycloak_data:
+
+networks:
+  net1:
+    external: true
