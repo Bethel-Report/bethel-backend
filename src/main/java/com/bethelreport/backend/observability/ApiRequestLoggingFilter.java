@@ -25,6 +25,7 @@ public class ApiRequestLoggingFilter extends OncePerRequestFilter {
   }
 
   @Override
+  @SuppressWarnings("PMD.AvoidCatchingGenericException") // Log the failure type before rethrowing.
   protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
       FilterChain filterChain) throws ServletException, IOException {
     long startedAt = System.nanoTime();
