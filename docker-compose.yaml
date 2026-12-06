@@ -1,3 +1,6 @@
+include:
+  - observability/compose.yaml
+
 services:
   backend:
     build:
@@ -10,6 +13,15 @@ services:
     container_name: backend
 
     environment:
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:-} -javaagent:/opt/otel/opentelemetry-javaagent.jar
+      OTEL_SERVICE_NAME: bethel-backend
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment.name=${OTEL_DEPLOYMENT_ENVIRONMENT:-local}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://bethel-otel-collector:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_TRACES_EXPORTER: otlp
+      OTEL_METRICS_EXPORTER: otlp
+      OTEL_LOGS_EXPORTER: otlp
+      OTEL_INSTRUMENTATION_LOGBACK_APPENDER_ENABLED: "true"
       MINIO_ENDPOINT: http://minio:9000
       BOOTSTRAP_ADMIN_ENABLED: ${BOOTSTRAP_ADMIN_ENABLED:-true}
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-admin@bethelreport.local}
@@ -30,6 +42,8 @@ services:
       - "127.0.0.1:8080:8080"
 
     depends_on:
+      otel-collector:
+        condition: service_started
       keycloak-init:
         condition: service_completed_successfully
       postgres:
@@ -39,6 +53,7 @@ services:
 
     networks:
       - net1
+      - observability
 
   postgres:
     image: postgres:16
@@ -69,6 +84,29 @@ services:
       timeout: 5s
       retries: 10
 
+    networks:
+      - net1
+
+  audit-db-init:
+    image: postgres:16
+    profiles: [audit]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGDATABASE: ${DATASOURCE_DB}
+      PGUSER: ${DATASOURCE_USERNAME}
+      PGPASSWORD: ${DATASOURCE_PASSWORD}
+      GRAFANA_AUDIT_DB_PASSWORD: ${GRAFANA_AUDIT_DB_PASSWORD:-}
+    volumes:
+      - ./observability/postgres/audit-reader.sql:/audit-reader.sql:ro
+    command:
+      - sh
+      - -ec
+      - |
+        : "$${GRAFANA_AUDIT_DB_PASSWORD:?Defina GRAFANA_AUDIT_DB_PASSWORD no .env}"
+        exec psql -X -v ON_ERROR_STOP=1 -f /audit-reader.sql
     networks:
       - net1
 
@@ -157,7 +195,3 @@ volumes:
   minio_data:
   postgres_data:
   keycloak_data:
-
-networks:
-  net1:
-    external: true

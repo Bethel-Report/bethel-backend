@@ -31,6 +31,7 @@ public class GenerationOutboxRelay {
       try {
         publisher.publish(toMessage(row));
         row.setPublished(true);
+        log.info("event=report.generation.published request_id={}", row.getGenerationRequestId());
       } catch (AmqpException ex) {
         row.setAttempts(row.getAttempts() + 1);
         row.setNextAttemptAt(
