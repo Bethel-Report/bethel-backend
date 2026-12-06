@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import com.bethelreport.backend.bethel.entities.Bethel;
 import com.bethelreport.backend.bethel.repositories.BethelRepository;
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.permissions.dtos.CreatePermissionRequest;
 import com.bethelreport.backend.permissions.dtos.UpdatePermissionRequest;
 import com.bethelreport.backend.permissions.entities.Permission;
@@ -25,10 +26,14 @@ import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mapstruct.factory.Mappers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -77,33 +82,33 @@ class AdministratorServiceTest {
   }
 
   @Test
-  void createsAdministrativeLink() {
+  void createsMovesAndRemovesAdministrativeLink() {
     when(users.findById(1L)).thenReturn(Optional.of(user));
     when(bethels.findById(10L)).thenReturn(Optional.of(bethel));
-    when(permissions.save(any())).thenAnswer(i -> i.getArgument(0));
+    when(permissions.save(any())).thenAnswer(i -> {
+      Permission saved = i.getArgument(0);
+      saved.setId(2L);
+      return saved;
+    });
     var response = service.create(request());
     assertEquals(1L, response.userId());
     assertEquals(10L, response.bethelId());
     assertEquals(Role.CONSELHO_DE_BETHEL, response.role());
     assertTrue(response.active());
-  }
 
-  @Test
-  void movesAdministrativeLink() {
-    when(permissions.findById(2L)).thenReturn(Optional.of(existing));
+    var saved = org.mockito.ArgumentCaptor.forClass(Permission.class);
+    verify(permissions).save(saved.capture());
+    when(permissions.findById(2L)).thenReturn(Optional.of(saved.getValue()));
     Bethel destination = new Bethel();
     destination.setId(20L);
     when(bethels.findById(20L)).thenReturn(Optional.of(destination));
-    when(permissions.save(any())).thenAnswer(i -> i.getArgument(0));
-    assertEquals(20L,
-        service.update(2L, new UpdatePermissionRequest(Role.CONSELHO_DE_BETHEL, 20L)).bethelId());
-  }
 
-  @Test
-  void removesAdministrativeLink() {
-    when(permissions.findById(2L)).thenReturn(Optional.of(existing));
+    var moved = service.update(2L, new UpdatePermissionRequest(Role.CONSELHO_DE_BETHEL, 20L));
+    assertEquals(2L, moved.id());
+    assertEquals(1L, moved.userId());
+    assertEquals(20L, moved.bethelId());
     service.delete(2L);
-    verify(permissions).delete(existing);
+    verify(permissions).delete(saved.getValue());
   }
 
   @Test
@@ -167,36 +172,42 @@ class AdministratorServiceTest {
   void listsActiveAdministrators() {
     when(bethels.existsById(10L)).thenReturn(true);
     when(permissions.findAllByBethelIdAndRoleAndActiveTrueAndUserActiveTrueOrderByIdAsc(10L,
-        Role.CONSELHO_DE_BETHEL)).thenReturn(List.of(existing));
-    assertEquals(1L, service.findAdministratorsByBethelId(10L).getFirst().userId());
+        Role.CONSELHO_DE_BETHEL, Pagination.request(0, 20)))
+        .thenReturn(new PageImpl<>(List.of(existing), Pagination.request(0, 20), 1));
+    assertEquals(1L, service.findAdministratorsByBethelId(10L, Pagination.request(0, 20))
+        .getContent().getFirst().userId());
   }
 
   @Test
   void listsEmptyBethel() {
     when(bethels.existsById(10L)).thenReturn(true);
-    assertTrue(service.findAdministratorsByBethelId(10L).isEmpty());
+    when(permissions.findAllByBethelIdAndRoleAndActiveTrueAndUserActiveTrueOrderByIdAsc(10L,
+        Role.CONSELHO_DE_BETHEL, Pagination.request(0, 20)))
+        .thenReturn(Page.empty(Pagination.request(0, 20)));
+    assertTrue(service.findAdministratorsByBethelId(10L, Pagination.request(0, 20)).isEmpty());
   }
 
   @Test
   void rejectsListingUnknownBethel() {
-    assertThrows(EntityNotFoundException.class, () -> service.findAdministratorsByBethelId(10L));
+    assertThrows(EntityNotFoundException.class,
+        () -> service.findAdministratorsByBethelId(10L, Pagination.request(0, 20)));
   }
 
-  @Test
-  void otherRolesCannotManageAdministrators() {
-    for (Role role : java.util.EnumSet.complementOf(java.util.EnumSet.of(Role.GRANDE_CONSELHO))) {
-      actor.setRole(role);
-      when(permissions.findById(2L)).thenReturn(Optional.of(existing));
-      assertThrows(AccessDeniedException.class, () -> service.create(request()));
-      assertThrows(AccessDeniedException.class,
-          () -> service.update(2L, new UpdatePermissionRequest(Role.MEMBRO_ATIVO, 10L)));
-      assertThrows(AccessDeniedException.class, () -> service.delete(2L));
-      assertThrows(AccessDeniedException.class, () -> service.activate(2L));
-      assertThrows(AccessDeniedException.class, () -> service.deactivate(2L));
-      assertThrows(AccessDeniedException.class, () -> service.findAdministratorsByBethelId(10L));
-      verify(permissions, never()).save(any());
-      verify(permissions, never()).delete(any(Permission.class));
-    }
+  @ParameterizedTest
+  @EnumSource(value = Role.class, names = "GRANDE_CONSELHO", mode = EnumSource.Mode.EXCLUDE)
+  void otherRolesCannotManageAdministrators(Role role) {
+    actor.setRole(role);
+    when(permissions.findById(2L)).thenReturn(Optional.of(existing));
+    assertThrows(AccessDeniedException.class, () -> service.create(request()));
+    assertThrows(AccessDeniedException.class,
+        () -> service.update(2L, new UpdatePermissionRequest(Role.MEMBRO_ATIVO, 10L)));
+    assertThrows(AccessDeniedException.class, () -> service.delete(2L));
+    assertThrows(AccessDeniedException.class, () -> service.activate(2L));
+    assertThrows(AccessDeniedException.class, () -> service.deactivate(2L));
+    assertThrows(AccessDeniedException.class,
+        () -> service.findAdministratorsByBethelId(10L, Pagination.request(0, 20)));
+    verify(permissions, never()).save(any());
+    verify(permissions, never()).delete(any(Permission.class));
   }
 
   @Test

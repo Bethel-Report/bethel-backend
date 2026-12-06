@@ -1,5 +1,6 @@
 package com.bethelreport.backend.users.services;
 
+import org.junit.jupiter.params.provider.CsvSource;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -24,6 +25,8 @@ import com.bethelreport.backend.users.repositories.UserRepository;
 import java.time.LocalDate;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import org.mapstruct.factory.Mappers;
 import org.springframework.security.oauth2.jwt.Jwt;
 
@@ -75,16 +78,15 @@ class AdmissionServiceTest {
     verify(invitationRepository).save(invitation);
   }
 
-  @Test
-  void admitsRegisteredUserOnlyWhenActive() {
-    for (boolean active : new boolean[]{true, false}) {
-      String email = "user@example.com";
-      User user = new User();
-      user.setActive(active);
-      when(userRepository.findByEmailIgnoreCase(email)).thenReturn(Optional.of(user));
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void admitsRegisteredUserOnlyWhenActive(boolean active) {
+    String email = "user@example.com";
+    User user = new User();
+    user.setActive(active);
+    when(userRepository.findByEmailIgnoreCase(email)).thenReturn(Optional.of(user));
 
-      assertEquals(active, admissionService.admittedUser(jwt(email, true)));
-    }
+    assertEquals(active, admissionService.admittedUser(jwt(email, true)));
   }
 
   @Test
@@ -109,22 +111,15 @@ class AdmissionServiceTest {
     assertFalse(admissionService.admittedUser(jwt(email, true)));
   }
 
-  @Test
-  void rejectsUserWithUnverifiedEmail() {
-    assertFalse(admissionService.admittedUser(jwt("user@example.com", false)));
-  }
-
-  @Test
-  void rejectsJwtWithoutEmail() {
-    Jwt jwt = Jwt.withTokenValue("test-token").header("alg", "none").claim("email_verified", true)
-        .build();
-
-    assertFalse(admissionService.admittedUser(jwt));
-  }
-
-  @Test
-  void rejectsJwtWithBlankEmail() {
-    assertFalse(admissionService.admittedUser(jwt("   ", true)));
+  @ParameterizedTest
+  @CsvSource({"user@example.com, false", ", true", "'   ', true"})
+  void rejectsInvalidIdentityClaims(String email, boolean verified) {
+    var builder = Jwt.withTokenValue("test-token").header("alg", "none").claim("email_verified",
+        verified);
+    if (email != null) {
+      builder.claim("email", email);
+    }
+    assertFalse(admissionService.admittedUser(builder.build()));
   }
 
   private Jwt jwt(String email, boolean emailVerified) {

@@ -22,6 +22,7 @@ import com.bethelreport.backend.invitations.mappers.InvitationMapper;
 import com.bethelreport.backend.invitations.mappers.InvitationMapperImpl;
 import com.bethelreport.backend.invitations.repositories.InvitationRepository;
 import com.bethelreport.backend.keycloak.services.KeycloakUserService;
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.permissions.entities.Role;
 import com.bethelreport.backend.permissions.services.AuthorizationService;
 import java.time.LocalDateTime;
@@ -31,6 +32,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -231,14 +234,15 @@ class InvitationServiceTest {
     Invitation invitation = buildInvitation(1L, "a@example.com", InvitationStatus.PENDING, 10L,
         Role.MEMBRO_ATIVO);
 
-    when(invitationRepository.findByBethelId(10L)).thenReturn(List.of(invitation));
+    when(invitationRepository.findByBethelId(10L, Pagination.request(0, 20)))
+        .thenReturn(new PageImpl<>(List.of(invitation), Pagination.request(0, 20), 1));
 
-    List<InvitationResponse> result = invitationService.listInvitations();
+    Page<InvitationResponse> result = invitationService.listInvitations(Pagination.request(0, 20));
 
-    assertEquals(1, result.size());
-    assertEquals("a@example.com", result.getFirst().email());
-    verify(invitationRepository).findByBethelId(10L);
-    verify(invitationRepository, never()).findAll();
+    assertEquals(1, result.getNumberOfElements());
+    assertEquals("a@example.com", result.getContent().getFirst().email());
+    verify(invitationRepository).findByBethelId(10L, Pagination.request(0, 20));
+    verify(invitationRepository, never()).findAll(Pagination.request(0, 20));
   }
 
   @Test
@@ -247,81 +251,56 @@ class InvitationServiceTest {
     Invitation invitation = buildInvitation(1L, "a@example.com", InvitationStatus.PENDING, 10L,
         Role.MEMBRO_ATIVO);
 
-    when(invitationRepository.findAll()).thenReturn(List.of(invitation));
+    when(invitationRepository.findAll(Pagination.request(0, 20)))
+        .thenReturn(new PageImpl<>(List.of(invitation), Pagination.request(0, 20), 1));
 
-    List<InvitationResponse> result = invitationService.listInvitations();
+    Page<InvitationResponse> result = invitationService.listInvitations(Pagination.request(0, 20));
 
-    assertEquals(1, result.size());
-    verify(invitationRepository).findAll();
-    verify(invitationRepository, never()).findByBethelId(any());
+    assertEquals(1, result.getNumberOfElements());
+    verify(invitationRepository).findAll(Pagination.request(0, 20));
+    verify(invitationRepository, never()).findByBethelId(any(), any());
   }
 
   @Test
-  void getsInvitationById() {
+  void readsAndRevokesOwnedInvitation() {
     Invitation invitation = buildInvitation(1L, "a@example.com", InvitationStatus.PENDING, 10L,
         Role.MEMBRO_ATIVO);
-
     when(invitationRepository.findById(1L)).thenReturn(Optional.of(invitation));
 
     InvitationResponse response = invitationService.getInvitationById(1L, authentication);
-
     assertEquals(1L, response.id());
     assertEquals("a@example.com", response.email());
     assertEquals(10L, response.bethelId());
-  }
-
-  @Test
-  void getInvitationByIdThrowsWhenNotFound() {
-    when(invitationRepository.findById(99L)).thenReturn(Optional.empty());
-
-    assertThrows(InvitationNotFoundException.class,
-        () -> invitationService.getInvitationById(99L, authentication));
-  }
-
-  @Test
-  void getInvitationByIdThrowsWhenUnauthorizedForBethel() {
-    Invitation invitation = buildInvitation(1L, "a@example.com", InvitationStatus.PENDING, 20L,
-        Role.MEMBRO_ATIVO);
-
-    when(invitationRepository.findById(1L)).thenReturn(Optional.of(invitation));
-    when(authorizationService.canManageBethel(eq(20L), eq(authentication))).thenReturn(false);
-
-    assertThrows(AccessDeniedException.class,
-        () -> invitationService.getInvitationById(1L, authentication));
-  }
-
-  @Test
-  void revokesInvitation() {
-    Invitation invitation = buildInvitation(1L, "a@example.com", InvitationStatus.PENDING, 10L,
-        Role.MEMBRO_ATIVO);
-
-    when(invitationRepository.findById(1L)).thenReturn(Optional.of(invitation));
-
     invitationService.revokeInvitation(1L, authentication);
-
     verify(invitationRepository).delete(invitation);
   }
 
   @Test
-  void revokeInvitationThrowsWhenNotFound() {
-    when(invitationRepository.findById(99L)).thenReturn(Optional.empty());
-
-    assertThrows(InvitationNotFoundException.class,
-        () -> invitationService.revokeInvitation(99L, authentication));
+  void missingInvitationCannotBeReadOrRevoked() {
+    org.junit.jupiter.api.Assertions.assertAll(
+        () -> assertMissing(() -> invitationService.getInvitationById(99L, authentication)),
+        () -> assertMissing(() -> invitationService.revokeInvitation(99L, authentication)));
     verify(invitationRepository, never()).delete(any());
   }
 
   @Test
-  void revokeInvitationThrowsWhenUnauthorizedForBethel() {
+  void foreignInvitationCannotBeReadOrRevoked() {
     Invitation invitation = buildInvitation(1L, "a@example.com", InvitationStatus.PENDING, 20L,
         Role.MEMBRO_ATIVO);
-
     when(invitationRepository.findById(1L)).thenReturn(Optional.of(invitation));
     when(authorizationService.canManageBethel(eq(20L), eq(authentication))).thenReturn(false);
 
-    assertThrows(AccessDeniedException.class,
-        () -> invitationService.revokeInvitation(1L, authentication));
+    org.junit.jupiter.api.Assertions.assertAll(
+        () -> assertThrows(AccessDeniedException.class,
+            () -> invitationService.getInvitationById(1L, authentication)),
+        () -> assertThrows(AccessDeniedException.class,
+            () -> invitationService.revokeInvitation(1L, authentication)));
     verify(invitationRepository, never()).delete(any());
+  }
+
+  private void assertMissing(org.junit.jupiter.api.function.Executable action) {
+    var error = assertThrows(InvitationNotFoundException.class, action);
+    assertEquals("Convite não encontrado com id: 99", error.getMessage());
   }
 
   private void completeRollback() {

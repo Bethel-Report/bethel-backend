@@ -2,6 +2,7 @@ package com.bethelreport.backend.transactions.services;
 
 import com.bethelreport.backend.bethel.repositories.BethelRepository;
 import com.bethelreport.backend.permissions.services.AuthorizationService;
+import com.bethelreport.backend.transactions.dtos.TransactionOverview;
 import com.bethelreport.backend.transactions.dtos.TransactionPage;
 import com.bethelreport.backend.transactions.dtos.TransactionRequest;
 import com.bethelreport.backend.transactions.dtos.TransactionResponse;
@@ -10,6 +11,7 @@ import com.bethelreport.backend.transactions.entities.TransactionType;
 import com.bethelreport.backend.transactions.mappers.TransactionMapper;
 import com.bethelreport.backend.transactions.repositories.TransactionFilters;
 import com.bethelreport.backend.transactions.repositories.TransactionRepository;
+import com.bethelreport.backend.transactions.repositories.TransactionTotals;
 import com.bethelreport.backend.users.repositories.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.validation.Valid;
@@ -21,6 +23,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
@@ -61,16 +64,33 @@ public class TransactionService {
     return mapper.toResponse(repository.save(entity));
   }
 
-  public TransactionPage list(Long bethelId, TransactionType type, LocalDate startDate,
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+  public TransactionOverview list(Long bethelId, TransactionType type, LocalDate startDate,
       LocalDate endDate, int page, int size, Authentication authentication) {
     requireAccess(bethelId, authentication);
     validateQuery(startDate, endDate, page, size);
     if (!bethels.existsById(bethelId)) {
       throw new EntityNotFoundException("Bethel não encontrado.");
     }
-    return mapper
+    return summarize(bethelId, type, startDate, endDate, page, size);
+  }
+
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+  public TransactionOverview overview(TransactionType type, LocalDate startDate, LocalDate endDate,
+      int page, int size) {
+    validateQuery(startDate, endDate, page, size);
+    return summarize(null, type, startDate, endDate, page, size);
+  }
+
+  private TransactionOverview summarize(Long bethelId, TransactionType type, LocalDate startDate,
+      LocalDate endDate, int page, int size) {
+    TransactionTotals totals = repository.sumByFilters(bethelId, type, startDate, endDate);
+    TransactionPage transactions = mapper
         .toPage(repository.findAll(TransactionFilters.by(bethelId, type, startDate, endDate),
             PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "transactionDate", "id"))));
+    return new TransactionOverview(totals.income(), totals.expenses(), transactions.content(),
+        transactions.number(), transactions.size(), transactions.totalElements(),
+        transactions.totalPages());
   }
 
   public TransactionResponse get(Long bethelId, Long id, Authentication authentication) {

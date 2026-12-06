@@ -1,10 +1,13 @@
 package com.bethelreport.backend.bethel.services;
 
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import com.bethelreport.backend.bethel.dtos.BethelResponse;
 import com.bethelreport.backend.bethel.dtos.ValidateBethelRequest;
 import com.bethelreport.backend.bethel.entities.Bethel;
 import com.bethelreport.backend.bethel.mappers.BethelMapper;
 import com.bethelreport.backend.bethel.repositories.BethelRepository;
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.permissions.services.PermissionService;
 import com.bethelreport.backend.permissions.services.AuthorizationService;
 import java.time.LocalDate;
@@ -12,6 +15,7 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.server.ResponseStatusException;
@@ -103,33 +107,37 @@ class BethelServiceTest {
 
   @Test
   void listsAllWhenFilterIsNullOrBlank() {
-    when(repository.findByFilters(null, null))
-        .thenReturn(List.of(entity(1, 12, true), entity(2, 13, false)));
-    assertEquals(2, service.findAll(null, null).size());
-    assertEquals(2, service.findAll("  ", null).size());
+    var pageable = Pagination.request(0, 20);
+    when(repository.findByFilters(null, null, pageable)).thenReturn(
+        new PageImpl<>(List.of(entity(1, 12, true), entity(2, 13, false)), pageable, 2));
+    var unfiltered = service.findAll(null, null, pageable);
+    assertEquals(List.of(12, 13), unfiltered.stream().map(BethelResponse::number).toList());
+    assertEquals(unfiltered, service.findAll("  ", null, pageable));
   }
 
   @Test
   void listsByTrimmedName() {
-    when(repository.findByFilters("Lírios", null)).thenReturn(List.of(entity(1, 12, true)));
-    assertEquals(1, service.findAll("  Lírios  ", null).size());
+    var pageable = Pagination.request(0, 20);
+    when(repository.findByFilters("Lírios", null, pageable))
+        .thenReturn(new PageImpl<>(List.of(entity(1, 12, true)), pageable, 1));
+    assertEquals(12,
+        service.findAll("  Lírios  ", null, pageable).getContent().getFirst().number());
   }
 
   @Test
-  void returnsEmptyListWhenNoMatches() {
-    when(repository.findByFilters("inexistente", null)).thenReturn(List.of());
-    assertTrue(service.findAll("inexistente", null).isEmpty());
+  void missingBethelCannotBeReadOrChanged() {
+    org.junit.jupiter.api.Assertions.assertAll(() -> assertMissing(() -> service.findById(999L)),
+        () -> assertMissing(() -> service.update(999L, updateRequest(13))),
+        () -> assertMissing(() -> service.activate(999L)),
+        () -> assertMissing(() -> service.deactivate(999L)));
+    verify(repository, never()).save(any());
+    verifyNoInteractions(permissionService);
   }
 
-  @Test
-  void findsBethelById() {
-    when(repository.findById(1L)).thenReturn(Optional.of(entity(1, 12, true)));
-    assertEquals(12, service.findById(1L).number());
-  }
-
-  @Test
-  void rejectsMissingBethelOnFind() {
-    assertStatus(HttpStatus.NOT_FOUND, () -> service.findById(999L));
+  private void assertMissing(org.junit.jupiter.api.function.Executable action) {
+    var error = assertThrows(ResponseStatusException.class, action);
+    assertEquals(HttpStatus.NOT_FOUND, error.getStatusCode());
+    assertEquals("Bethel não encontrado.", error.getReason());
   }
 
   @Test
@@ -170,58 +178,35 @@ class BethelServiceTest {
   }
 
   @Test
-  void rejectsMissingBethelOnUpdate() {
-    assertStatus(HttpStatus.NOT_FOUND, () -> service.update(999L, updateRequest(13)));
-    verify(repository, never()).save(any());
-  }
-
-  @Test
-  void activatesInactiveBethel() {
-    Bethel original = entity(1, 12, false);
-    when(repository.findById(1L)).thenReturn(Optional.of(original));
-    saveReturnsArgument();
-    assertTrue(service.activate(1L).active());
-    verify(repository).save(original);
-  }
-
-  @Test
-  void deactivatesActiveBethel() {
+  void deactivatesAndReactivatesBethelWithoutReactivatingPermissions() {
     Bethel original = entity(1, 12, true);
     when(repository.findById(1L)).thenReturn(Optional.of(original));
     saveReturnsArgument();
+
     assertFalse(service.deactivate(1L).active());
-    verify(repository).save(original);
+    assertFalse(original.isActive());
+    assertTrue(service.activate(1L).active());
+    assertTrue(original.isActive());
+    assertEquals(12, service.findById(1L).number());
+    verify(repository, times(2)).save(original);
     verify(permissionService).deactivateByBethelId(1L);
   }
 
-  @Test
-  void rejectsMissingBethelOnActivate() {
-    assertStatus(HttpStatus.NOT_FOUND, () -> service.activate(999L));
-    verify(repository, never()).save(any());
-  }
-
-  @Test
-  void rejectsMissingBethelOnDeactivate() {
-    assertStatus(HttpStatus.NOT_FOUND, () -> service.deactivate(999L));
-    verify(repository, never()).save(any());
-  }
-
-  @Test
-  void rejectsNonGrandeConselhoOnActivate() {
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void rejectsStateChangesWithoutGlobalAuthority(boolean activate) {
     when(authorizationService.isGrandeConselho(any())).thenReturn(false);
 
-    assertThrows(AccessDeniedException.class, () -> service.activate(1L));
-    verify(repository, never()).findById(any());
-    verify(repository, never()).save(any());
-  }
-
-  @Test
-  void rejectsNonGrandeConselhoOnDeactivate() {
-    when(authorizationService.isGrandeConselho(any())).thenReturn(false);
-
-    assertThrows(AccessDeniedException.class, () -> service.deactivate(1L));
+    assertThrows(AccessDeniedException.class, () -> {
+      if (activate) {
+        service.activate(1L);
+      } else {
+        service.deactivate(1L);
+      }
+    });
     verify(repository, never()).findById(any());
     verify(repository, never()).save(any());
     verifyNoInteractions(permissionService);
   }
+
 }

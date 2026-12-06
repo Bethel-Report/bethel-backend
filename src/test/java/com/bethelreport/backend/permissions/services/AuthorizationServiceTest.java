@@ -1,9 +1,9 @@
 package com.bethelreport.backend.permissions.services;
 
-import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -24,12 +25,8 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 @ExtendWith(MockitoExtension.class)
 class AuthorizationServiceTest {
 
-  private static final Long COUNCIL_BETHEL_ID = 10L;
-  private static final Long OTHER_BETHEL_ID = 20L;
-
   @Mock
   private PermissionRepository permissionRepository;
-
   private AuthorizationService authorizationService;
   private Authentication council;
   private Authentication member;
@@ -38,35 +35,34 @@ class AuthorizationServiceTest {
   @BeforeEach
   void setUp() {
     authorizationService = new AuthorizationService(permissionRepository);
-    council = authentication("council@example.com");
-    member = authentication("member@example.com");
-    grandCouncil = authentication("gc@example.com");
-    lenient().when(permissionRepository.findByUserEmail("council@example.com"))
-        .thenReturn(Optional.of(permission(Role.CONSELHO_DE_BETHEL, COUNCIL_BETHEL_ID)));
-    lenient().when(permissionRepository.findByUserEmail("member@example.com"))
-        .thenReturn(Optional.of(permission(Role.MEMBRO_ATIVO, COUNCIL_BETHEL_ID)));
-    lenient().when(permissionRepository.findByUserEmail("gc@example.com"))
-        .thenReturn(Optional.of(permission(Role.GRANDE_CONSELHO, null)));
+    council = actor("council", Role.CONSELHO_DE_BETHEL, 10L);
+    member = actor("member", Role.MEMBRO_ATIVO, 10L);
+    grandCouncil = actor("global", Role.GRANDE_CONSELHO, null);
+  }
+
+  private Authentication actor(String email, Role role, Long bethelId) {
+    lenient().when(permissionRepository.findByUserEmail(email))
+        .thenReturn(Optional.of(permission(role, bethelId)));
+    return authentication(email);
   }
 
   @Test
   void requiresLocalCouncilToAssignOnlyMembersWithinItsBethel() {
-    assertAll("local role assignment",
-        () -> assertAssignment(council, Role.MEMBRO_ATIVO, 10L, true),
-        () -> assertAssignment(council, Role.MEMBRO_ATIVO, 20L, false),
-        () -> assertAssignment(council, Role.MEMBRO_ATIVO, null, false),
-        () -> assertAssignment(council, Role.GRANDE_CONSELHO, null, false),
-        () -> assertAssignment(council, Role.CONSELHO_DE_BETHEL, 10L, false),
-        () -> assertAssignment(member, Role.MEMBRO_ATIVO, 10L, false));
+    assertAssignment(council, Role.MEMBRO_ATIVO, 10L, true);
+    assertAssignment(council, Role.MEMBRO_ATIVO, 20L, false);
+    assertAssignment(council, Role.MEMBRO_ATIVO, null, false);
+    assertAssignment(council, Role.GRANDE_CONSELHO, null, false);
+    assertAssignment(council, Role.CONSELHO_DE_BETHEL, 10L, false);
+    assertAssignment(member, Role.MEMBRO_ATIVO, 10L, false);
+    assertAssignment(council, null, 10L, false);
   }
 
   @Test
   void requiresGrandCouncilAssignmentsToMatchRoleScope() {
-    assertAll("global role assignment",
-        () -> assertAssignment(grandCouncil, Role.CONSELHO_DE_BETHEL, 10L, true),
-        () -> assertAssignment(grandCouncil, Role.CONSELHO_DE_BETHEL, null, false),
-        () -> assertAssignment(grandCouncil, Role.GRANDE_CONSELHO, null, true),
-        () -> assertAssignment(grandCouncil, Role.GRANDE_CONSELHO, 10L, false));
+    assertAssignment(grandCouncil, Role.CONSELHO_DE_BETHEL, 10L, true);
+    assertAssignment(grandCouncil, Role.CONSELHO_DE_BETHEL, null, false);
+    assertAssignment(grandCouncil, Role.GRANDE_CONSELHO, null, true);
+    assertAssignment(grandCouncil, Role.GRANDE_CONSELHO, 10L, false);
   }
 
   private void assertAssignment(Authentication actor, Role role, Long bethelId, boolean allowed) {
@@ -75,63 +71,89 @@ class AuthorizationServiceTest {
   }
 
   @Test
-  void councilCanAccessOwnBethelButNotOtherBethel() {
-    assertTrue(authorizationService.canAccessBethel(COUNCIL_BETHEL_ID, council));
-    assertFalse(authorizationService.canAccessBethel(OTHER_BETHEL_ID, council));
+  void scopesCouncilToItsBethel() {
+    assertEquals(10L, authorizationService.getAuthorizedBethelId(council));
+    assertTrue(authorizationService.canAccessBethel(10L, council));
+    assertFalse(authorizationService.canAccessBethel(20L, council));
+    assertFalse(authorizationService.canAccessBethel(null, council));
+    assertFalse(authorizationService.canManageBethel(null, council));
+    assertFalse(authorizationService.hasRole(council, (Role[]) null));
   }
 
   @Test
-  void grandCouncilCanAccessAnyBethel() {
-    assertTrue(authorizationService.canAccessBethel(OTHER_BETHEL_ID, grandCouncil));
+  void grandCouncilCanAccessAnyBethelWithoutLocalScope() {
+    assertTrue(authorizationService.canAccessBethel(20L, grandCouncil));
+    assertTrue(authorizationService.canManageUsers(grandCouncil, 1L));
+    assertTrue(authorizationService.canManageUsers(grandCouncil, 2L));
+    assertThrows(AccessDeniedException.class,
+        () -> authorizationService.getAuthorizedBethelId(grandCouncil));
   }
 
   @Test
   void memberCanReadOwnBethelButCannotManageIt() {
-    assertTrue(authorizationService.canAccessBethel(COUNCIL_BETHEL_ID, member));
-    assertFalse(authorizationService.canManageBethel(COUNCIL_BETHEL_ID, member));
+    assertTrue(authorizationService.canAccessBethel(10L, member));
+    assertFalse(authorizationService.canManageBethel(10L, member));
+    assertFalse(authorizationService.canManageUsers(member, 1L));
   }
 
   @Test
-  void unassignedUserCannotAccessProtectedBethel() {
-    assertFalse(authorizationService.canAccessBethel(OTHER_BETHEL_ID,
-        authentication("unassigned@example.com")));
+  void rejectsCouncilWithoutLocalLink() {
+    var unlinked = actor("unlinked", Role.CONSELHO_DE_BETHEL, null);
+    assertFalse(authorizationService.canAccessBethel(10L, unlinked));
+    assertFalse(authorizationService.canManageBethel(10L, unlinked));
+    assertFalse(authorizationService.canManageUsers(unlinked, 1L));
+    assertAssignment(unlinked, Role.MEMBRO_ATIVO, 10L, false);
+    assertThrows(AccessDeniedException.class,
+        () -> authorizationService.getAuthorizedBethelId(unlinked));
   }
 
   @Test
   void inactivePermissionCannotAuthorizeUser() {
-    Permission inactivePermission = permission(Role.CONSELHO_DE_BETHEL, COUNCIL_BETHEL_ID);
-    inactivePermission.setActive(false);
-    Authentication inactiveUser = authentication("inactive@example.com");
-    when(permissionRepository.findByUserEmail("inactive@example.com"))
-        .thenReturn(Optional.of(inactivePermission));
+    var inactive = permission(Role.CONSELHO_DE_BETHEL, 10L);
+    inactive.setActive(false);
+    when(permissionRepository.findByUserEmail("inactive")).thenReturn(Optional.of(inactive));
+    var user = authentication("inactive");
+    assertFalse(authorizationService.hasRole(user, Role.CONSELHO_DE_BETHEL));
+    assertFalse(authorizationService.canAccessBethel(10L, user));
+    assertFalse(authorizationService.canManageBethel(10L, user));
+    assertAssignment(user, Role.MEMBRO_ATIVO, 10L, false);
+    assertFalse(authorizationService.canManageUsers(user));
+    assertFalse(authorizationService.canManageUsers(user, 1L));
+    assertFalse(authorizationService.hasActivePermission(user));
+    assertThrows(AccessDeniedException.class,
+        () -> authorizationService.getAuthorizedBethelId(user));
+  }
 
-    assertFalse(authorizationService.hasRole(inactiveUser, Role.CONSELHO_DE_BETHEL));
-    assertFalse(authorizationService.canAccessBethel(COUNCIL_BETHEL_ID, inactiveUser));
-    assertFalse(
-        authorizationService.canAssignRole(inactiveUser, Role.MEMBRO_ATIVO, COUNCIL_BETHEL_ID));
-    assertFalse(authorizationService.canManageUsers(inactiveUser));
+  @Test
+  void requiresIdentifiedJwtWithActivePermission() {
+    assertTrue(authorizationService.hasActivePermission(council));
+    assertFalse(authorizationService.hasActivePermission(null));
+    assertFalse(authorizationService.hasActivePermission(authentication(null)));
+    assertFalse(authorizationService.hasActivePermission(authentication(" ")));
+    var unassigned = authentication("unassigned");
+    assertFalse(authorizationService.hasActivePermission(unassigned));
+    assertFalse(authorizationService.canAccessBethel(20L, unassigned));
   }
 
   @Test
   void councilCanManageUsersWithPermissionInOwnBethelOnly() {
     when(permissionRepository.findByUserId(1L))
-        .thenReturn(Optional.of(permission(Role.MEMBRO_ATIVO, COUNCIL_BETHEL_ID)));
+        .thenReturn(Optional.of(permission(Role.MEMBRO_ATIVO, 10L)));
     when(permissionRepository.findByUserId(2L))
-        .thenReturn(Optional.of(permission(Role.MEMBRO_ATIVO, OTHER_BETHEL_ID)));
-
+        .thenReturn(Optional.of(permission(Role.MEMBRO_ATIVO, 20L)));
+    when(permissionRepository.findByUserId(3L))
+        .thenReturn(Optional.of(permission(Role.GRANDE_CONSELHO, null)));
     assertTrue(authorizationService.canManageUsers(council, 1L));
     assertFalse(authorizationService.canManageUsers(council, 2L));
-  }
-
-  @Test
-  void grandCouncilCanManageUsersFromAnyBethel() {
-    assertTrue(authorizationService.canManageUsers(grandCouncil, 1L));
-    assertTrue(authorizationService.canManageUsers(grandCouncil, 2L));
+    assertFalse(authorizationService.canManageUsers(council, 3L));
   }
 
   private Authentication authentication(String email) {
-    Jwt jwt = Jwt.withTokenValue("token").header("alg", "none").claim("email", email).build();
-    return new JwtAuthenticationToken(jwt);
+    var jwt = Jwt.withTokenValue("token").header("alg", "none").subject("test-user");
+    if (email != null) {
+      jwt.claim("email", email);
+    }
+    return new JwtAuthenticationToken(jwt.build());
   }
 
   private Permission permission(Role role, Long bethelId) {
