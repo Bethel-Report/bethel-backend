@@ -1,0 +1,3 @@
+networks:
+  observability:
+    name: bethel-k6-observability

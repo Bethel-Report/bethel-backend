@@ -1,0 +1,18 @@
+services:
+  definitions:
+    env_file: !override ["${BETHEL_K6_ENV_FILE}"]
+    volumes: !override
+      - "${BETHEL_K6_BROKER_SOURCE}:/source:ro"
+      - "${BETHEL_K6_BROKER_RUNTIME}:/broker"
+    command: ["sh", "-ec", "cp /source/generate_definitions.py /source/definitions.template.json /broker/; python generate_definitions.py"]
+  rabbitmq:
+    container_name: bethel-k6-int-rabbitmq
+    env_file: !override ["${BETHEL_K6_ENV_FILE}"]
+    ports: !override ["127.0.0.1:15673:15672"]
+    volumes: !override
+      - rabbitmq_data:/var/lib/rabbitmq
+      - ./rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - "${BETHEL_K6_BROKER_RUNTIME}/definitions.json:/etc/rabbitmq/definitions.json:ro"
+networks:
+  bethel-messaging:
+    name: bethel-k6-integrated

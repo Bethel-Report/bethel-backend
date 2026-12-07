@@ -5,6 +5,7 @@ param(
     [string[]]$Routes = @('/actuator/health'),
     [switch]$Authenticated,
     [int]$PublicationFixtureBethelId,
+    [int]$IntegrationFixtureBethelId,
     [string]$K6 = 'k6',
     [string]$ComposeProject,
     [string[]]$Containers = @(),
@@ -20,6 +21,10 @@ if ($Authenticated -and !$env:BETHEL_JWT) { throw 'Defina BETHEL_JWT para o test
 if ($PublicationFixtureBethelId -lt 0 -or ($PublicationFixtureBethelId -and
     (!$Authenticated -or $Profile -eq 'browser'))) {
     throw 'A carga mista exige ID positivo do Bethel, -Authenticated e um perfil HTTP.'
+}
+if ($IntegrationFixtureBethelId -lt 0 -or ($IntegrationFixtureBethelId -and
+    (!$Authenticated -or $Profile -ne 'smoke' -or $PublicationFixtureBethelId))) {
+    throw 'O smoke integrado exige ID positivo do Bethel e -Authenticated.'
 }
 if ($Profile -eq 'browser' -and (!$env:BETHEL_BROWSER_USER -or !$env:BETHEL_BROWSER_PASSWORD)) {
     throw 'Defina BETHEL_BROWSER_USER e BETHEL_BROWSER_PASSWORD para o navegador.'
@@ -37,15 +42,21 @@ $phase = if ($Profile -eq 'browser') {
     'browser'
 } elseif ($PublicationFixtureBethelId) {
     'publication-mixed'
+} elseif ($IntegrationFixtureBethelId) {
+    'integration'
 } elseif ($Authenticated) {
     'authenticated'
 } else {
     'public'
 }
-$fixtureRun = if ($PublicationFixtureBethelId) { [guid]::NewGuid().ToString('N') }
+$fixtureId = $PublicationFixtureBethelId + $IntegrationFixtureBethelId
+$fixtureRun = if ($fixtureId) { [guid]::NewGuid().ToString('N') }
 $scriptPath = if ($Profile -eq 'browser') {
     $Routes = @()
     Join-Path $PSScriptRoot 'scenarios/browser.js'
+} elseif ($IntegrationFixtureBethelId) {
+    $Routes = @()
+    Join-Path $PSScriptRoot 'integration/smoke.js'
 } else {
     Join-Path $root 'scripts/k6/bethel-routes.js'
 }
@@ -63,6 +74,7 @@ $metadata = [ordered]@{
     routes = $Routes
     publicationFixtureBethelId = $PublicationFixtureBethelId
     publicationFixtureRun = $fixtureRun
+    integrationFixtureBethelId = $IntegrationFixtureBethelId
     composeProject = $ComposeProject
     containers = $Containers
     processIds = $ProcessIds
@@ -118,7 +130,7 @@ try {
         --summary-export (Join-Path $run.FullName 'summary.json') `
         -e "BETHEL_BASE_URL=$($BaseUrl.AbsoluteUri)" -e "BETHEL_PHASE=$phase" `
         -e "BETHEL_PROFILE=$Profile" -e "BETHEL_PATHS=$($Routes -join ',')" `
-        -e "BETHEL_FIXTURE_BETHEL=$PublicationFixtureBethelId" -e "BETHEL_FIXTURE_RUN=$fixtureRun" `
+        -e "BETHEL_FIXTURE_BETHEL=$fixtureId" -e "BETHEL_FIXTURE_RUN=$fixtureRun" `
         $scriptPath 2>&1 |
         ForEach-Object { "$_" } | Tee-Object -FilePath (Join-Path $run.FullName 'k6.log')
     $metadata.exitCode = $LASTEXITCODE
@@ -127,8 +139,11 @@ try {
     $metadata | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 $metadataPath
     if ($stats) { Stop-Job $stats; Remove-Job $stats }
     if ($hostStats) { Stop-Job $hostStats; Remove-Job $hostStats }
-    if ($ComposeProject) {
-        docker ps -a --filter "label=com.docker.compose.project=$ComposeProject" --format '{{.Names}}' |
+    if ($ComposeProject -or $Containers.Count) {
+        $projectContainers = if ($ComposeProject) {
+            docker ps -a --filter "label=com.docker.compose.project=$ComposeProject" --format '{{.Names}}'
+        }
+        (@($Containers) + @($projectContainers) | Where-Object { $_ } | Sort-Object -Unique) |
             ForEach-Object {
                 $container = $_
                 docker logs --timestamps --since $metadata.startedUtc --until $metadata.finishedUtc $container 2>&1 |

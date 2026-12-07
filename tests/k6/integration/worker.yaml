@@ -1,0 +1,21 @@
+services:
+  worker:
+    container_name: bethel-k6-int-worker
+    environment:
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH: "false"
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_SSL_ENABLE: "false"
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE: "false"
+    depends_on:
+      - mailpit
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    ports:
+      - "127.0.0.1:18025:8025"
+    networks: [net1]
+networks:
+  net1:
+    name: bethel-k6-integrated
+  observability:
+    name: bethel-k6-observability

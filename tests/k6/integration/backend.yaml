@@ -1,0 +1,27 @@
+include: !override
+  - path:
+      - observability/compose.yaml
+      - tests/k6/integration/observability.yaml
+services:
+  backend:
+    container_name: bethel-k6-int-backend
+    env_file: !override ["${BETHEL_K6_ENV_FILE}"]
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+    ports: !override ["127.0.0.1:18082:8080"]
+  postgres:
+    container_name: bethel-k6-int-postgres
+    env_file: !override ["${BETHEL_K6_ENV_FILE}"]
+    ports: !reset []
+  keycloak:
+    container_name: bethel-k6-int-keycloak
+    ports: !override ["127.0.0.1:18083:8080"]
+    volumes: !override
+      - keycloak_data:/opt/keycloak/data
+      - ./keycloak/realm:/opt/keycloak/data/import:ro
+  minio:
+    container_name: bethel-k6-int-minio
+    ports: !override ["127.0.0.1:19020:9000", "127.0.0.1:19021:9001"]
+networks:
+  net1:
+    name: bethel-k6-integrated
