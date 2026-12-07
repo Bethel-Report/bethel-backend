@@ -4,15 +4,15 @@ services:
     environment:
       SMTP_HOST: mailpit
       SMTP_PORT: 1025
-      SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH: "false"
-      SPRING_MAIL_PROPERTIES_MAIL_SMTP_SSL_ENABLE: "false"
-      SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE: "false"
+      SPRING_APPLICATION_JSON: >-
+        {"spring":{"mail":{"properties":{"mail.smtp.auth":false,"mail.smtp.ssl.enable":false,"mail.smtp.starttls.enable":false}}}}
     depends_on:
       - mailpit
   mailpit:
     image: axllent/mailpit:v1.34.1
     ports:
       - "127.0.0.1:18025:8025"
+      - "127.0.0.1:11025:1025"
     networks: [net1]
 networks:
   net1:

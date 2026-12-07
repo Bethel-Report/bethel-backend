@@ -40,9 +40,18 @@ $response = Invoke-RestMethod "$keycloak/realms/bethel-report/protocol/openid-co
 $headers = @{ Authorization = "Bearer $($response.access_token)" }
 $principal = Invoke-RestMethod "$backend/api/users/me" -Headers $headers -TimeoutSec 15
 if (!$principal.id) { throw 'O backend ainda não concluiu o bootstrap do usuário.' }
-$page = Invoke-RestMethod "$backend/api/bethels?size=20" -Headers $headers -TimeoutSec 15
-$fixture = $page.content | Where-Object name -eq 'Grande Conselho' | Select-Object -First 1
-if (!$fixture.id) { throw 'Bethel do bootstrap ausente.' }
+$fixtureName = 'Fixture K6 Integracao'
+$page = Invoke-RestMethod "$backend/api/bethels?name=$([uri]::EscapeDataString($fixtureName))" -Headers $headers -TimeoutSec 15
+$fixture = $page.content | Where-Object name -eq $fixtureName | Select-Object -First 1
+if (!$fixture.id) {
+    $fixture = Invoke-RestMethod "$backend/api/bethels" -Method Post -Headers $headers -ContentType 'application/json' -TimeoutSec 15 -Body (
+        @{
+            number=84001; name=$fixtureName; foundationDate='2020-01-01'; city='Cidade de Teste'
+            address='Rua de Teste, 1'; email='bethel@example.test'; sponsoringLodge='Loja de Teste'
+        } | ConvertTo-Json -Compress
+    )
+}
+if (!$fixture.id) { throw 'Bethel sintético ausente.' }
 
 $previousToken = $env:BETHEL_JWT
 try {

@@ -6,6 +6,8 @@ param(
     [switch]$Authenticated,
     [int]$PublicationFixtureBethelId,
     [int]$IntegrationFixtureBethelId,
+    [ValidateSet('full', 'attachments', 'report')]
+    [string]$IntegrationFlow = 'full',
     [string]$K6 = 'k6',
     [string]$ComposeProject,
     [string[]]$Containers = @(),
@@ -75,6 +77,7 @@ $metadata = [ordered]@{
     publicationFixtureBethelId = $PublicationFixtureBethelId
     publicationFixtureRun = $fixtureRun
     integrationFixtureBethelId = $IntegrationFixtureBethelId
+    integrationFlow = $IntegrationFlow
     composeProject = $ComposeProject
     containers = $Containers
     processIds = $ProcessIds
@@ -131,6 +134,7 @@ try {
         -e "BETHEL_BASE_URL=$($BaseUrl.AbsoluteUri)" -e "BETHEL_PHASE=$phase" `
         -e "BETHEL_PROFILE=$Profile" -e "BETHEL_PATHS=$($Routes -join ',')" `
         -e "BETHEL_FIXTURE_BETHEL=$fixtureId" -e "BETHEL_FIXTURE_RUN=$fixtureRun" `
+        -e "BETHEL_INTEGRATION_FLOW=$IntegrationFlow" `
         $scriptPath 2>&1 |
         ForEach-Object { "$_" } | Tee-Object -FilePath (Join-Path $run.FullName 'k6.log')
     $metadata.exitCode = $LASTEXITCODE

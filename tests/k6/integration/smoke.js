@@ -7,6 +7,7 @@ const origin = (__ENV.BETHEL_BASE_URL || '').replace(/\/+$/, '');
 const token = __ENV.BETHEL_JWT;
 const bethel = Number(__ENV.BETHEL_FIXTURE_BETHEL);
 const run = __ENV.BETHEL_FIXTURE_RUN;
+const flow = __ENV.BETHEL_INTEGRATION_FLOW || 'full';
 const completeTime = new Trend('bethel_report_completion', true);
 const png = encoding.b64decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aOioAAAAASUVORK5CYII='
@@ -16,7 +17,8 @@ const reports = '/api/bethels/' + bethel + '/report-generations';
 const reportRoute = '/api/bethels/{bethelId}/report-generations';
 
 if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(origin) ||
-    !token || !Number.isSafeInteger(bethel) || bethel < 1 || !/^[a-f0-9]{32}$/.test(run || '')) {
+    !token || !Number.isSafeInteger(bethel) || bethel < 1 || !/^[a-f0-9]{32}$/.test(run || '') ||
+    !['full', 'attachments', 'report'].includes(flow)) {
   throw new Error('Use URL local, JWT e o ID de um Bethel sintético isolado.');
 }
 
@@ -32,7 +34,7 @@ function call(method, path, name, body = null, responseType = 'text') {
   const headers = { Authorization: 'Bearer ' + token };
   if (typeof body === 'string') headers['Content-Type'] = 'application/json';
   return http.request(method, origin + path, body, {
-    headers, responseType, redirects: 0, timeout: '20s', tags: { name, route: name },
+    headers, responseType, redirects: 0, timeout: '45s', tags: { name, route: name },
   });
 }
 
@@ -103,6 +105,6 @@ function generation() {
 }
 
 export default function () {
-  attachments();
-  generation();
+  if (flow !== 'report') attachments();
+  if (flow !== 'attachments') generation();
 }

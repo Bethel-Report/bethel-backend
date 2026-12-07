@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('config','broker','backend','worker','status')]
+    [ValidateSet('config','broker','backend','worker','mail','status')]
     [string]$Action = 'config',
     [string]$WorkerRepo,
     [string]$BrokerRepo
@@ -83,6 +83,7 @@ try {
         broker { Invoke-Compose $broker @('up','-d','--wait','--wait-timeout','180') }
         backend { Invoke-Compose $api @('up','-d','--wait','--wait-timeout','240') }
         worker { Invoke-Compose $worker @('up','-d','--wait','--wait-timeout','180') }
+        mail { Invoke-Compose $worker @('up','-d','--wait','--wait-timeout','120','mailpit') }
         status {
             foreach ($project in @($broker,$api,$worker)) {
                 Invoke-Compose $project @('ps','-a')
