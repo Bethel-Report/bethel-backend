@@ -97,7 +97,7 @@ try {
         }
     }
     $PSNativeCommandUseErrorActionPreference = $false
-    & $k6Path run --quiet --no-color `
+    & $k6Path run --quiet --no-color --address 127.0.0.1:0 `
         --out "json=$(Join-Path $run.FullName 'metrics.ndjson.gz')" `
         --summary-export (Join-Path $run.FullName 'summary.json') `
         -e "BETHEL_BASE_URL=$($BaseUrl.AbsoluteUri)" -e "BETHEL_PHASE=$phase" `

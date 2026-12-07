@@ -32,7 +32,7 @@ export default async function () {
   let ready = false;
   try {
     await page.goto(origin + '/login');
-    await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+    await page.locator('xpath=//button[normalize-space(.)="Entrar"]').click();
     await page.locator('#username').fill(username);
     await page.locator('#password').fill(password);
     await page.locator('#kc-login').click();
@@ -43,7 +43,8 @@ export default async function () {
     const panel = page.locator('section[aria-labelledby="notifications-title"]');
     await panel.waitFor({ state: 'visible' });
     await panel.locator('[role="status"]').waitFor({ state: 'hidden' });
-    ready = !(await panel.getByText('Não foi possível carregar as notificações.', { exact: true }).isVisible());
+    const error = page.locator('xpath=//*[@id="notifications-title"]/following-sibling::*//*[normalize-space(.)="Não foi possível carregar as notificações."]');
+    ready = !(await error.isVisible());
     if (ready) readyTime.add(Date.now() - start);
   } finally {
     check(ready, { 'notificações carregadas no navegador': (value) => value });
