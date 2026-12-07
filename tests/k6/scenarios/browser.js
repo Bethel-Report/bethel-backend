@@ -40,11 +40,11 @@ export default async function () {
 
     const start = Date.now();
     await page.click('a[href="/notificacoes"]');
-    const panel = 'section[aria-labelledby="notifications-title"]';
-    await page.waitForSelector(panel, { state: 'visible' });
-    await page.waitForSelector(panel + ' [role="status"]', { state: 'hidden' });
-    ready = !(await page.isVisible(panel + ' [role="alert"]'));
-    if (ready) readyTime.add(Date.now() - start);
+    const content = 'xpath=//section[@aria-labelledby="notifications-title"]' +
+      '//*[self::li or (self::p or self::h2 or self::h3) and normalize-space(.)="Nenhuma notificação"]';
+    await page.waitForSelector(content, { state: 'visible', timeout: 15000 });
+    ready = true;
+    readyTime.add(Date.now() - start);
   } finally {
     check(ready, { 'notificações carregadas no navegador': (value) => value });
     await page.close();
