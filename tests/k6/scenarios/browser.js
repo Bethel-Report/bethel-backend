@@ -39,7 +39,7 @@ export default async function () {
     await page.waitForSelector('a[href="/notificacoes"]', { state: 'visible', timeout: 25000 });
 
     const start = Date.now();
-    await page.goto(origin + '/notificacoes');
+    await page.click('a[href="/notificacoes"]');
     const panel = 'section[aria-labelledby="notifications-title"]';
     await page.waitForSelector(panel, { state: 'visible' });
     await page.waitForSelector(panel + ' [role="status"]', { state: 'hidden' });
