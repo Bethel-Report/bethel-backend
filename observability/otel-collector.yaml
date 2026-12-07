@@ -1,0 +1,179 @@
+receivers:
+  httpcheck/worker:
+    collection_interval: 15s
+    targets:
+      - endpoint: http://bethel-worker:8080/health
+        timeout: 3s
+    metrics:
+      httpcheck.duration:
+        enabled: false
+      httpcheck.error:
+        enabled: false
+  httpcheck/frontend:
+    collection_interval: 15s
+    targets:
+      - endpoint: http://bethel-frontend:3000/
+        timeout: 3s
+    metrics:
+      httpcheck.duration:
+        enabled: false
+      httpcheck.error:
+        enabled: false
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+  httpcheck/backend:
+    collection_interval: 15s
+    targets:
+      - endpoint: http://backend:8080/
+        timeout: 3s
+    metrics:
+      httpcheck.duration:
+        enabled: false
+      httpcheck.error:
+        enabled: false
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 256
+    spike_limit_mib: 64
+  batch:
+  filter/worker_probe:
+    error_mode: propagate
+    metrics:
+      datapoint:
+        - 'attributes["http.status_class"] != "2xx"'
+  transform/worker_probe:
+    error_mode: propagate
+    metric_statements:
+      - context: datapoint
+        statements:
+          - set(metric.name, "bethel.worker.http.up")
+          - set(datapoint.value_int, 0) where datapoint.attributes["http.status_code"] != 204
+          - keep_keys(datapoint.attributes, ["http.url"])
+  filter/frontend_probe:
+    error_mode: propagate
+    metrics:
+      datapoint:
+        - 'attributes["http.status_class"] != "2xx"'
+  transform/frontend_probe:
+    error_mode: propagate
+    metric_statements:
+      - context: datapoint
+        statements:
+          - set(metric.name, "bethel.frontend.http.up")
+          - set(datapoint.value_int, 0) where datapoint.attributes["http.status_code"] != 200
+          - keep_keys(datapoint.attributes, ["http.url"])
+  filter/backend_probe:
+    error_mode: propagate
+    metrics:
+      datapoint:
+        - 'attributes["http.status_class"] != "4xx"'
+  transform/backend_probe:
+    error_mode: propagate
+    metric_statements:
+      - context: datapoint
+        statements:
+          - set(metric.name, "bethel.backend.http.up")
+          - set(datapoint.value_int, 0) where datapoint.attributes["http.status_code"] != 401
+          - keep_keys(datapoint.attributes, ["http.url"])
+  filter/backend_sql:
+    error_mode: ignore
+    traces:
+      span:
+        - 'resource.attributes["service.name"] != "bethel-backend"'
+        - 'attributes["db.system"] != "postgresql" or attributes["db.statement"] == nil or attributes["db.statement"] == ""'
+  filter/frontend:
+    error_mode: ignore
+    traces:
+      span:
+        - 'resource.attributes["service.name"] != "bethel-frontend"'
+        - 'name != "page.load" and name != "browser.error"'
+
+connectors:
+  spanmetrics/frontend:
+    namespace: bethel.frontend
+    exclude_dimensions: [span.kind, status.code]
+    aggregation_cardinality_limit: 10
+    metrics_flush_interval: 15s
+    metrics_expiration: 1h
+    histogram:
+      unit: ms
+      explicit:
+        buckets: [100ms, 250ms, 500ms, 1s, 2s, 3s, 5s, 10s, 30s]
+  spanmetrics/backend_sql:
+    namespace: bethel.backend.sql
+    include_instrumentation_scope: [io.opentelemetry.jdbc]
+    dimensions:
+      - name: db.statement
+    exclude_dimensions: [span.name, span.kind, status.code]
+    aggregation_cardinality_limit: 500
+    metrics_flush_interval: 15s
+    metrics_expiration: 1h
+    histogram:
+      unit: ms
+      explicit:
+        buckets: [1ms, 5ms, 10ms, 50ms, 100ms, 500ms, 1s, 5s]
+
+exporters:
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+  otlphttp/prometheus:
+    endpoint: http://prometheus:9090/api/v1/otlp
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
+
+service:
+  telemetry:
+    metrics:
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp/tempo]
+    traces/backend_sql:
+      receivers: [otlp]
+      processors: [memory_limiter, filter/backend_sql]
+      exporters: [spanmetrics/backend_sql]
+    traces/frontend:
+      receivers: [otlp]
+      processors: [memory_limiter, filter/frontend]
+      exporters: [spanmetrics/frontend]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/prometheus]
+    metrics/backend_sql:
+      receivers: [spanmetrics/backend_sql]
+      exporters: [otlphttp/prometheus]
+    metrics/frontend:
+      receivers: [spanmetrics/frontend]
+      exporters: [otlphttp/prometheus]
+    metrics/backend_probe:
+      receivers: [httpcheck/backend]
+      processors: [filter/backend_probe, transform/backend_probe]
+      exporters: [otlphttp/prometheus]
+    metrics/frontend_probe:
+      receivers: [httpcheck/frontend]
+      processors: [filter/frontend_probe, transform/frontend_probe]
+      exporters: [otlphttp/prometheus]
+    metrics/worker_probe:
+      receivers: [httpcheck/worker]
+      processors: [filter/worker_probe, transform/worker_probe]
+      exporters: [otlphttp/prometheus]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/loki]

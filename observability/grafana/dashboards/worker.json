@@ -1,0 +1,341 @@
+{
+  "uid": "bethel-worker",
+  "title": "Bethel Report - Worker",
+  "tags": [
+    "bethel-report",
+    "worker"
+  ],
+  "schemaVersion": 41,
+  "refresh": "1m",
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 8,
+      "title": "Disponibilidade HTTP do worker",
+      "description": "O Collector consulta /health pela rede Docker a cada 15 s. HTTP 204 indica que o worker está respondendo.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(last_over_time(bethel_worker_http_up[45s])) or vector(-1)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "Sem sinal",
+                  "color": "gray"
+                },
+                "0": {
+                  "text": "Indisponível",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "Disponível",
+                  "color": "green"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 1,
+      "title": "Tentativas de processamento",
+      "description": "Tentativas por segundo por tipo de tarefa RabbitMQ, incluindo retentativas.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (job_type) (rate(bethel_worker_job_duration_seconds_count{service_name=\"bethel-worker\"}[$__rate_interval]))",
+          "legendFormat": "{{job_type}}",
+          "range": true,
+          "interval": "1m"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "Taxa de falhas",
+      "description": "Percentual de tentativas com falha por tipo de tarefa. Sem tentativas, a taxa fica sem valor.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "100 * ((sum by (job_type) (rate(bethel_worker_job_duration_seconds_count{service_name=\"bethel-worker\",job_outcome=\"failure\"}[$__rate_interval]))) or (0 * sum by (job_type) (rate(bethel_worker_job_duration_seconds_count{service_name=\"bethel-worker\"}[$__rate_interval])))) / (sum by (job_type) (rate(bethel_worker_job_duration_seconds_count{service_name=\"bethel-worker\"}[$__rate_interval])) > 0)",
+          "legendFormat": "{{job_type}}",
+          "range": true,
+          "interval": "1m"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "Duração das tentativas",
+      "description": "Percentis p50 e p95 do tempo de processamento por tipo de tarefa.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le, job_type) (rate(bethel_worker_job_duration_seconds_bucket{service_name=\"bethel-worker\"}[$__rate_interval])))",
+          "legendFormat": "p50 · {{job_type}}",
+          "range": true,
+          "interval": "1m"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, job_type) (rate(bethel_worker_job_duration_seconds_bucket{service_name=\"bethel-worker\"}[$__rate_interval])))",
+          "legendFormat": "p95 · {{job_type}}",
+          "range": true,
+          "interval": "1m"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "title": "Memória heap da JVM",
+      "description": "Memória de heap usada e limite por instância da JVM.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 8,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (instance) (jvm_memory_used_bytes{service_name=\"bethel-worker\",jvm_memory_type=\"heap\"})",
+          "legendFormat": "Usada · {{instance}}",
+          "range": true,
+          "interval": "1m"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (instance) (jvm_memory_limit_bytes{service_name=\"bethel-worker\",jvm_memory_type=\"heap\"})",
+          "legendFormat": "Limite · {{instance}}",
+          "range": true,
+          "interval": "1m"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "title": "CPU da JVM",
+      "description": "Fração de CPU usada pelo processo Java, conforme medida pela JVM.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 8,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "jvm_cpu_recent_utilization_ratio{service_name=\"bethel-worker\"}",
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "interval": "1m"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "title": "Logs do worker",
+      "description": "Até 100 eventos recentes do worker. Em intervalos relativos, este painel usa as últimas 24 horas.",
+      "timeFrom": "24h",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"bethel-worker\"}",
+          "queryType": "range",
+          "maxLines": 100
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 7,
+      "title": "Traces recentes",
+      "description": "Traces com spans do worker no período selecionado, incluindo processamento de mensagens RabbitMQ.",
+      "type": "table",
+      "datasource": {
+        "type": "tempo",
+        "uid": "tempo"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "queryType": "traceql",
+          "filters": [],
+          "query": "{ resource.service.name = \"bethel-worker\" } with (most_recent=true)",
+          "tableType": "traces",
+          "limit": 20
+        }
+      ]
+    }
+  ]
+}
