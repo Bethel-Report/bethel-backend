@@ -1,0 +1,89 @@
+param(
+    [ValidateSet('smoke', 'load', 'stress', 'spike')]
+    [string]$Profile = 'smoke',
+    [uri]$BaseUrl = 'http://localhost:8080',
+    [string[]]$Routes = @('/actuator/health'),
+    [switch]$Authenticated,
+    [string]$K6 = 'k6',
+    [string]$ComposeProject,
+    [string[]]$Containers = @()
+)
+
+$ErrorActionPreference = 'Stop'
+if (!$BaseUrl.IsLoopback -or $BaseUrl.Scheme -notin @('http','https') -or
+    $BaseUrl.UserInfo -or $BaseUrl.Query -or $BaseUrl.Fragment) {
+    throw 'Informe uma URL HTTP(S) local sem credenciais, query ou fragmento.'
+}
+if ($Authenticated -and !$env:BETHEL_JWT) { throw 'Defina BETHEL_JWT para o teste autenticado.' }
+if ($Routes | Where-Object { $_ -notmatch '^/(?!/)[^\s#\\]+$' -or $_.Contains(',') }) {
+    throw 'Informe rotas relativas, sem espaços, fragmentos ou vírgulas.'
+}
+
+$root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$k6Path = (Get-Command $K6 -CommandType Application).Source
+$commit = git -C $root rev-parse HEAD
+if ($LASTEXITCODE) { throw 'Falha ao identificar o commit.' }
+$started = [DateTime]::UtcNow
+$phase = if ($Authenticated) { 'authenticated' } else { 'public' }
+$name = '{0}_{1}_{2}_{3}' -f $started.ToString('yyyyMMddTHHmmssfffZ'), $Profile, $phase, $commit.Substring(0, 8)
+$run = New-Item -ItemType Directory -Path (Join-Path $PSScriptRoot "results/$name") -Force
+$metadata = [ordered]@{
+    startedUtc = $started.ToString('o')
+    commit = $commit
+    branch = git -C $root branch --show-current
+    dirty = [bool](git -C $root status --porcelain)
+    k6 = & $k6Path version
+    profile = $Profile
+    phase = $phase
+    baseUrl = $BaseUrl.AbsoluteUri
+    routes = $Routes
+    composeProject = $ComposeProject
+    containers = $Containers
+    os = [Environment]::OSVersion.VersionString
+    logicalProcessors = [Environment]::ProcessorCount
+    exitCode = $null
+}
+$metadataPath = Join-Path $run.FullName 'metadata.json'
+$metadata | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 $metadataPath
+
+$stats = $null
+try {
+    if ($Containers.Count) {
+        $stats = Start-Job -ArgumentList $run.FullName,($Containers -join ',') -ScriptBlock {
+            param($path, $names)
+            $targets = $names.Split(',')
+            $PSNativeCommandUseErrorActionPreference = $false
+            while ($true) {
+                $time = [DateTime]::UtcNow.ToString('o')
+                docker stats --no-stream --format '{{json .}}' @targets 2>> (Join-Path $path 'docker-stats.log') |
+                    ForEach-Object {
+                        @{ time = $time; stats = ($_ | ConvertFrom-Json) } | ConvertTo-Json -Depth 4 -Compress
+                    } | Add-Content -Encoding UTF8 (Join-Path $path 'docker-stats.ndjson')
+                Start-Sleep -Seconds 2
+            }
+        }
+    }
+    $PSNativeCommandUseErrorActionPreference = $false
+    & $k6Path run --quiet --no-color `
+        --out "json=$(Join-Path $run.FullName 'metrics.ndjson.gz')" `
+        --summary-export (Join-Path $run.FullName 'summary.json') `
+        -e "BETHEL_BASE_URL=$($BaseUrl.AbsoluteUri)" -e "BETHEL_PHASE=$phase" `
+        -e "BETHEL_PROFILE=$Profile" -e "BETHEL_PATHS=$($Routes -join ',')" `
+        (Join-Path $root 'scripts/k6/bethel-routes.js') 2>&1 |
+        ForEach-Object { "$_" } | Tee-Object -FilePath (Join-Path $run.FullName 'k6.log')
+    $metadata.exitCode = $LASTEXITCODE
+} finally {
+    $metadata.finishedUtc = [DateTime]::UtcNow.ToString('o')
+    $metadata | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 $metadataPath
+    if ($stats) { Stop-Job $stats; Remove-Job $stats }
+    if ($ComposeProject) {
+        docker ps -a --filter "label=com.docker.compose.project=$ComposeProject" --format '{{.Names}}' |
+            ForEach-Object {
+                $container = $_
+                docker logs --timestamps --since $metadata.startedUtc --until $metadata.finishedUtc $container 2>&1 |
+                    ForEach-Object { "[$container] $_" }
+            } | Set-Content -Encoding UTF8 (Join-Path $run.FullName 'compose.log')
+    }
+    Write-Host "Artefatos em $($run.FullName)"
+}
+exit $metadata.exitCode
