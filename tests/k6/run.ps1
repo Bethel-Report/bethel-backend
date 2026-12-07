@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('smoke', 'load', 'stress', 'spike')]
+    [ValidateSet('smoke', 'load', 'stress', 'spike', 'browser')]
     [string]$Profile = 'smoke',
     [uri]$BaseUrl = 'http://localhost:8080',
     [string[]]$Routes = @('/actuator/health'),
@@ -15,6 +15,9 @@ if (!$BaseUrl.IsLoopback -or $BaseUrl.Scheme -notin @('http','https') -or
     throw 'Informe uma URL HTTP(S) local sem credenciais, query ou fragmento.'
 }
 if ($Authenticated -and !$env:BETHEL_JWT) { throw 'Defina BETHEL_JWT para o teste autenticado.' }
+if ($Profile -eq 'browser' -and (!$env:BETHEL_BROWSER_USER -or !$env:BETHEL_BROWSER_PASSWORD)) {
+    throw 'Defina BETHEL_BROWSER_USER e BETHEL_BROWSER_PASSWORD para o navegador.'
+}
 if ($Routes | Where-Object { $_ -notmatch '^/(?!/)[^\s#\\]+$' -or $_.Contains(',') }) {
     throw 'Informe rotas relativas, sem espaços, fragmentos ou vírgulas.'
 }
@@ -24,7 +27,13 @@ $k6Path = (Get-Command $K6 -CommandType Application).Source
 $commit = git -C $root rev-parse HEAD
 if ($LASTEXITCODE) { throw 'Falha ao identificar o commit.' }
 $started = [DateTime]::UtcNow
-$phase = if ($Authenticated) { 'authenticated' } else { 'public' }
+$phase = if ($Profile -eq 'browser') { 'browser' } elseif ($Authenticated) { 'authenticated' } else { 'public' }
+$scriptPath = if ($Profile -eq 'browser') {
+    $Routes = @()
+    Join-Path $PSScriptRoot 'scenarios/browser.js'
+} else {
+    Join-Path $root 'scripts/k6/bethel-routes.js'
+}
 $name = '{0}_{1}_{2}_{3}' -f $started.ToString('yyyyMMddTHHmmssfffZ'), $Profile, $phase, $commit.Substring(0, 8)
 $run = New-Item -ItemType Directory -Path (Join-Path $PSScriptRoot "results/$name") -Force
 $metadata = [ordered]@{
@@ -69,7 +78,7 @@ try {
         --summary-export (Join-Path $run.FullName 'summary.json') `
         -e "BETHEL_BASE_URL=$($BaseUrl.AbsoluteUri)" -e "BETHEL_PHASE=$phase" `
         -e "BETHEL_PROFILE=$Profile" -e "BETHEL_PATHS=$($Routes -join ',')" `
-        (Join-Path $root 'scripts/k6/bethel-routes.js') 2>&1 |
+        $scriptPath 2>&1 |
         ForEach-Object { "$_" } | Tee-Object -FilePath (Join-Path $run.FullName 'k6.log')
     $metadata.exitCode = $LASTEXITCODE
 } finally {
