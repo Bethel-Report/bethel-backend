@@ -4,6 +4,7 @@ param(
     [uri]$BaseUrl = 'http://localhost:8080',
     [string[]]$Routes = @('/actuator/health'),
     [switch]$Authenticated,
+    [int]$PublicationFixtureBethelId,
     [string]$K6 = 'k6',
     [string]$ComposeProject,
     [string[]]$Containers = @(),
@@ -16,6 +17,10 @@ if (!$BaseUrl.IsLoopback -or $BaseUrl.Scheme -notin @('http','https') -or
     throw 'Informe uma URL HTTP(S) local sem credenciais, query ou fragmento.'
 }
 if ($Authenticated -and !$env:BETHEL_JWT) { throw 'Defina BETHEL_JWT para o teste autenticado.' }
+if ($PublicationFixtureBethelId -lt 0 -or ($PublicationFixtureBethelId -and
+    (!$Authenticated -or $Profile -eq 'browser'))) {
+    throw 'A carga mista exige ID positivo do Bethel, -Authenticated e um perfil HTTP.'
+}
 if ($Profile -eq 'browser' -and (!$env:BETHEL_BROWSER_USER -or !$env:BETHEL_BROWSER_PASSWORD)) {
     throw 'Defina BETHEL_BROWSER_USER e BETHEL_BROWSER_PASSWORD para o navegador.'
 }
@@ -28,7 +33,16 @@ $k6Path = (Get-Command $K6 -CommandType Application).Source
 $commit = git -C $root rev-parse HEAD
 if ($LASTEXITCODE) { throw 'Falha ao identificar o commit.' }
 $started = [DateTime]::UtcNow
-$phase = if ($Profile -eq 'browser') { 'browser' } elseif ($Authenticated) { 'authenticated' } else { 'public' }
+$phase = if ($Profile -eq 'browser') {
+    'browser'
+} elseif ($PublicationFixtureBethelId) {
+    'publication-mixed'
+} elseif ($Authenticated) {
+    'authenticated'
+} else {
+    'public'
+}
+$fixtureRun = if ($PublicationFixtureBethelId) { [guid]::NewGuid().ToString('N') }
 $scriptPath = if ($Profile -eq 'browser') {
     $Routes = @()
     Join-Path $PSScriptRoot 'scenarios/browser.js'
@@ -47,6 +61,8 @@ $metadata = [ordered]@{
     phase = $phase
     baseUrl = $BaseUrl.AbsoluteUri
     routes = $Routes
+    publicationFixtureBethelId = $PublicationFixtureBethelId
+    publicationFixtureRun = $fixtureRun
     composeProject = $ComposeProject
     containers = $Containers
     processIds = $ProcessIds
@@ -102,6 +118,7 @@ try {
         --summary-export (Join-Path $run.FullName 'summary.json') `
         -e "BETHEL_BASE_URL=$($BaseUrl.AbsoluteUri)" -e "BETHEL_PHASE=$phase" `
         -e "BETHEL_PROFILE=$Profile" -e "BETHEL_PATHS=$($Routes -join ',')" `
+        -e "BETHEL_FIXTURE_BETHEL=$PublicationFixtureBethelId" -e "BETHEL_FIXTURE_RUN=$fixtureRun" `
         $scriptPath 2>&1 |
         ForEach-Object { "$_" } | Tee-Object -FilePath (Join-Path $run.FullName 'k6.log')
     $metadata.exitCode = $LASTEXITCODE
