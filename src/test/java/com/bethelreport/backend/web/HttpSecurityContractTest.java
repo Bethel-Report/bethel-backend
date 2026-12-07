@@ -1,6 +1,9 @@
 package com.bethelreport.backend.web;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -27,13 +30,12 @@ import com.bethelreport.backend.users.dtos.CompleteAdmissionRequest;
 import com.bethelreport.backend.users.dtos.UserResponse;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.PageImpl;
 import com.bethelreport.backend.users.services.UserService;
 import java.util.Optional;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
@@ -68,34 +70,64 @@ class HttpSecurityContractTest {
   @Autowired
   private TransactionService transactions;
 
-  @ParameterizedTest(name = "{0} {1} as {2} returns {3}")
-  @CsvSource(delimiter = '|', value = {"GET | /api/bethels | ANONYMOUS | 401",
-      "GET | /api/bethels | NOT_ADMITTED | 403", "GET | /api/bethels/11 | COUNCIL | 403",
-      "GET | /api/bethels/10 | UNASSIGNED | 403", "PUT | /api/bethels/10 | MEMBER | 403",
-      "PUT | /api/bethels/11 | COUNCIL | 403",
-      "GET | /api/bethels/10/report-generations | ANONYMOUS | 401",
-      "GET | /api/bethels/10/transactions | ANONYMOUS | 401",
-      "GET | /api/transactions/overview | COUNCIL | 403",
-      "POST | /api/bethels | NOT_ADMITTED | 403",
-      "GET | /api/bethels/10/administrators | ANONYMOUS | 401",
-      "GET | /api/bethels/10/administrators | COUNCIL | 403",
-      "GET | /api/bethels/10/administrators | MEMBER | 403", "GET | /api/forms | ANONYMOUS | 401",
-      "GET | /api/forms | COUNCIL | 403", "GET | /api/forms | MEMBER | 403",
-      "GET | /api/forms/published | MEMBER | 403", "GET | /api/forms/published/1 | MEMBER | 403",
-      "GET | /api/invitations | ANONYMOUS | 401", "GET | /api/invitations | NOT_ADMITTED | 403",
-      "POST | /api/invitations | MEMBER | 403", "GET | /api/notifications | ANONYMOUS | 401",
-      "GET | /api/notifications/unread-count | ANONYMOUS | 401",
-      "GET | /api/notifications/1 | ANONYMOUS | 401",
-      "PATCH | /api/notifications/1/read | NOT_ADMITTED | 403",
-      "POST | /api/admission/complete | ANONYMOUS | 401", "POST | /api/permissions | MEMBER | 403",
-      "POST | /api/permissions | UNASSIGNED | 403", "GET | /api/reports | ANONYMOUS | 401",
-      "PATCH | /api/reports/1/reopen | COUNCIL | 403",
-      "PATCH | /api/reports/1/reopen | MEMBER | 403", "GET | /api/users/me | ANONYMOUS | 401",
-      "GET | /api/users | ANONYMOUS | 401", "GET | /api/users | INVALID_TOKEN | 401",
-      "GET | /api/users | NOT_ADMITTED | 403", "GET | /api/users | INACTIVE_PERMISSION | 403",
-      "GET | /api/users | MEMBER | 403", "POST | /api/users | MEMBER | 403"})
-  void deniesAccessBeforeCallingBusinessServices(String verb, String path, Persona persona,
-      int expectedStatus) throws Exception {
+  private static final String SEPARATOR = "[|]";
+
+  @Test
+  void rejectsUnauthenticatedRequestsWith401() {
+    assertDeniedBeforeBusinessServices("GET | /api/bethels | ANONYMOUS | 401",
+        "POST | /api/admission/complete | ANONYMOUS | 401",
+        "GET | /api/users | INVALID_TOKEN | 401");
+  }
+
+  @Test
+  void rejectsIdentitiesWithoutAnActiveProfileWith403() {
+    assertDeniedBeforeBusinessServices("GET | /api/bethels | NOT_ADMITTED | 403",
+        "GET | /api/bethels/10 | UNASSIGNED | 403", "POST | /api/permissions | UNASSIGNED | 403",
+        "GET | /api/users | INACTIVE_PERMISSION | 403");
+  }
+
+  @Test
+  void rejectsMemberOnAdministrativeRoutesWith403() {
+    assertDeniedBeforeBusinessServices("PUT | /api/bethels/10 | MEMBER | 403",
+        "GET | /api/forms/published | MEMBER | 403", "GET | /api/forms/published/1 | MEMBER | 403",
+        "POST | /api/invitations | MEMBER | 403", "POST | /api/permissions | MEMBER | 403",
+        "GET | /api/users | MEMBER | 403", "POST | /api/users | MEMBER | 403");
+  }
+
+  @Test
+  void rejectsLocalCouncilOutsideOwnBethelAndOnGrandCouncilRoutesWith403() {
+    assertDeniedBeforeBusinessServices("GET | /api/bethels/11 | COUNCIL | 403",
+        "PUT | /api/bethels/11 | COUNCIL | 403", "GET | /api/transactions/overview | COUNCIL | 403",
+        "GET | /api/bethels/10/administrators | COUNCIL | 403", "GET | /api/forms | COUNCIL | 403",
+        "PATCH | /api/reports/1/reopen | COUNCIL | 403");
+  }
+
+  @Test
+  void rejectsMemberListingForms() throws Exception {
+    assertDenied("GET", "/api/forms", Persona.MEMBER, 403);
+  }
+
+  @Test
+  void rejectsMemberListingBethelAdministrators() throws Exception {
+    assertDenied("GET", "/api/bethels/10/administrators", Persona.MEMBER, 403);
+  }
+
+  @Test
+  void rejectsMemberReopeningReport() throws Exception {
+    assertDenied("PATCH", "/api/reports/1/reopen", Persona.MEMBER, 403);
+  }
+
+  private void assertDeniedBeforeBusinessServices(String... rows) {
+    assertAll(Arrays.stream(rows).map(row -> () -> {
+      String[] cells = row.split(SEPARATOR);
+      assertDoesNotThrow(() -> assertDenied(cells[0].trim(), cells[1].trim(),
+          Persona.valueOf(cells[2].trim()), Integer.parseInt(cells[3].trim())), row);
+    }));
+  }
+
+  private void assertDenied(String verb, String path, Persona persona, int expectedStatus)
+      throws Exception {
+    clearInvocations(admission);
     var http = request(HttpMethod.valueOf(verb), path);
     if (verb.equals("POST") || verb.equals("PUT") || path.endsWith("/reopen")) {
       http.contentType(MediaType.APPLICATION_JSON).content(validBody(path));

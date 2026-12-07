@@ -1,5 +1,9 @@
 package com.bethelreport.backend.exceptions;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -7,28 +11,66 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 import jakarta.persistence.EntityNotFoundException;
+import java.util.Arrays;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.core.MethodParameter;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.mock.http.MockHttpInputMessage;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.validation.BeanPropertyBindingResult;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 class GlobalExceptionHandlerTest {
-  @ParameterizedTest(name = "{0} returns {2}")
-  @MethodSource("errors")
-  void translatesExceptionIntoExactHttpContract(String scenario, RuntimeException exception,
-      int code, String body) throws Exception {
-    standaloneSetup(new FailingEndpoint(exception))
-        .setControllerAdvice(new GlobalExceptionHandler()).build().perform(get("/failure"))
-        .andExpect(status().is(code))
-        .andExpect(content().json(body, org.springframework.test.json.JsonCompareMode.STRICT));
+  @Test
+  void translatesSecurityFailuresWithoutLeakingInternalDetails() {
+    verifyContracts("invalid credentials", "authorization denied");
+  }
+
+  @Test
+  void translatesDomainFailuresIntoNotFoundBadRequestAndConflict() {
+    verifyContracts("missing entity", "invalid argument", "invalid state", "constraint conflict",
+        "missing user", "missing invitation", "duplicate email");
+  }
+
+  @Test
+  void translatesRequestFailuresForUploadLimitUnreadableBodyAndInvalidFields() throws Exception {
+    verifyContracts("upload above limit", "unreadable body");
+
+    var binding = new BeanPropertyBindingResult(new Object(), "request");
+    binding.addError(new FieldError("request", "name", "não deve estar em branco"));
+    binding.addError(new FieldError("request", "name", "duplicado"));
+    binding.addError(new FieldError("request", "email", null, false, null, null, null));
+    var invalid = new MethodArgumentNotValidException(
+        new MethodParameter(FailingEndpoint.class.getDeclaredMethod("fail"), -1), binding);
+    var response = new GlobalExceptionHandler().handleValidation(invalid);
+    assertEquals(400, response.getStatusCode().value());
+    assertEquals(Map.of("status", 400, "message", "Dados inválidos", "errors",
+        Map.of("name", "não deve estar em branco", "email", "")), response.getBody());
+  }
+
+  private void verifyContracts(String... scenarios) {
+    Map<String, Object[]> all = errors().map(Arguments::get)
+        .collect(Collectors.toMap(args -> (String) args[0], Function.identity()));
+    assertAll(Arrays.stream(scenarios).map(name -> () -> {
+      Object[] a = all.get(name);
+      assertNotNull(a, name);
+      assertDoesNotThrow(() -> standaloneSetup(new FailingEndpoint((RuntimeException) a[1]))
+          .setControllerAdvice(new GlobalExceptionHandler()).build().perform(get("/failure"))
+          .andExpect(status().is((int) a[2])).andExpect(
+              content().json((String) a[3], org.springframework.test.json.JsonCompareMode.STRICT)),
+          name);
+    }));
   }
 
   static Stream<Arguments> errors() {

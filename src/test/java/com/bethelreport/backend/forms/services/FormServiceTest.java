@@ -48,7 +48,7 @@ class FormServiceTest {
   }
 
   @Test
-  void createsDraftAndReturnsSameFieldConfigurationOnRead() {
+  void createsDraftWithCompleteFieldConfiguration() {
     saveReturnsArgument();
     FormFieldRequest field = new FormFieldRequest("Categoria", FormFieldType.SELECT, true,
         "Atividades", "category", true, "{}", 1, List.of("A", "B"));
@@ -67,12 +67,12 @@ class FormServiceTest {
     var saved = org.mockito.ArgumentCaptor.forClass(Form.class);
     verify(repository).save(saved.capture());
     when(repository.findById(result.id())).thenReturn(Optional.of(saved.getValue()));
-    var pageable = Pagination.request(0, 20);
-    when(repository.findAllByOrderByReferenceYearDescIdDesc(pageable))
-        .thenReturn(new PageImpl<>(List.of(saved.getValue()), pageable, 1));
-
     assertEquals(result, service.findById(result.id()));
-    assertEquals(List.of(result), service.findAll(pageable).getContent());
+    var page = Pagination.request(0, 20);
+    when(repository.findAllByOrderByReferenceYearDescIdDesc(page))
+        .thenReturn(new PageImpl<>(List.of(saved.getValue()), page, 1));
+    assertEquals(List.of(result), service.findAll(page).getContent());
+    assertThrows(EntityNotFoundException.class, () -> service.findById(99L));
   }
 
   @Test
@@ -113,6 +113,7 @@ class FormServiceTest {
   @Test
   void updatesDraftForm() {
     Form existing = draftForm(1L);
+    addField(existing, "Campo substituído", FormFieldType.NUMBER);
     when(repository.findById(1L)).thenReturn(Optional.of(existing));
     saveReturnsArgument();
 
@@ -123,7 +124,8 @@ class FormServiceTest {
 
     FormResponse result = service.update(1L, request);
     assertEquals("Nome Atualizado", result.name());
-    assertEquals("Campo Novo", result.fields().get(0).label());
+    assertEquals(List.of(new FormFieldResponse(null, "Campo Novo", FormFieldType.TEXT, false, null,
+        null, false, null, 1, List.of())), result.fields());
   }
 
   @ParameterizedTest
@@ -151,6 +153,9 @@ class FormServiceTest {
     service.setNotificationService(notifications);
     FormResponse result = service.publish(1L);
     assertEquals(FormStatus.PUBLISHED, result.status());
+    var duplicate = assertThrows(IllegalStateException.class, () -> service.publish(1L));
+    assertEquals("Formulário publicado ou encerrado não pode ser alterado.",
+        duplicate.getMessage());
     assertEquals(FormStatus.CLOSED, service.close(1L).status());
     verify(notifications).notifyFormPublished(form);
   }
@@ -209,17 +214,6 @@ class FormServiceTest {
     assertEquals("Descrição original", result.description());
     assertEquals(List.of(new FormFieldResponse(null, "Categoria", FormFieldType.SELECT, true,
         "Atividades", "category", true, "{}", 4, List.of("A", "B"))), result.fields());
-  }
-
-  @Test
-  void throwsWhenFormNotFound() {
-    when(repository.findById(99L)).thenReturn(Optional.empty());
-    assertThrows(EntityNotFoundException.class, () -> service.findById(99L));
-  }
-
-  private CreateFormRequest createRequest() {
-    return new CreateFormRequest("Relatório Anual 2026", null, 2026, LocalDate.of(2026, 1, 1),
-        LocalDate.of(2026, 3, 31), List.of(fieldRequest()));
   }
 
   private FormFieldRequest fieldRequest() {

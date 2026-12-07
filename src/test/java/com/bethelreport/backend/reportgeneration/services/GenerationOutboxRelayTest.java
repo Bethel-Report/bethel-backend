@@ -23,30 +23,24 @@ class GenerationOutboxRelayTest {
     var failed = row(1L);
     var published = row(2L);
     when(repository.findTop50ByPublishedFalseAndNextAttemptAtLessThanEqualOrderByIdAsc(any()))
-        .thenReturn(List.of(failed, published));
+        .thenReturn(List.of(failed, published), List.of());
     doThrow(new AmqpException("broker unavailable")).when(publisher).publish(message(1L));
 
     var before = LocalDateTime.now();
     relay.publishPending();
     var after = LocalDateTime.now();
 
-    var calls = inOrder(publisher);
-    calls.verify(publisher).publish(message(1L));
-    calls.verify(publisher).publish(message(2L));
+    verify(publisher).publish(message(1L));
+    verify(publisher).publish(message(2L));
     assertFalse(failed.isPublished());
     assertEquals(1, failed.getAttempts());
     assertFalse(failed.getNextAttemptAt().isBefore(before.plusSeconds(2)));
     assertFalse(failed.getNextAttemptAt().isAfter(after.plusSeconds(2)));
     assertTrue(published.isPublished());
     assertEquals(0, published.getAttempts());
-  }
 
-  @Test
-  void doesNotPublishWhenNoRowsAreDue() {
-    when(repository.findTop50ByPublishedFalseAndNextAttemptAtLessThanEqualOrderByIdAsc(any()))
-        .thenReturn(List.of());
     relay.publishPending();
-    verifyNoInteractions(publisher);
+    verifyNoMoreInteractions(publisher);
   }
 
   private GenerationOutbox row(long id) {

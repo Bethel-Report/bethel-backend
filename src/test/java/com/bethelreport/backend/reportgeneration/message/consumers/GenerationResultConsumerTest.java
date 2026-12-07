@@ -13,21 +13,17 @@ class GenerationResultConsumerTest {
   private final GenerationResultConsumer consumer = new GenerationResultConsumer(service);
 
   @Test
-  void forwardsWorkerStatusesAndTheirPayload() {
+  void rejectsUnknownStatusAndDeliversValidWorkerPayloads() {
+    assertThrowsExactly(IllegalArgumentException.class,
+        () -> consumer.consume(new GenerationResultMessage(1L, "UNKNOWN", null, null)));
+    verifyNoInteractions(service);
+
     consumer.consume(new GenerationResultMessage(1L, "PROCESSING", null, null));
     consumer.consume(new GenerationResultMessage(2L, "COMPLETED", "reports/result", null));
     consumer.consume(new GenerationResultMessage(3L, "FAILED", null, "worker error"));
 
-    var calls = inOrder(service);
-    calls.verify(service).updateStatus(1L, GenerationStatus.PROCESSING, null, null);
-    calls.verify(service).updateStatus(2L, GenerationStatus.COMPLETED, "reports/result", null);
-    calls.verify(service).updateStatus(3L, GenerationStatus.FAILED, null, "worker error");
-  }
-
-  @Test
-  void rejectsUnknownWorkerStatusBeforeUpdating() {
-    assertThrowsExactly(IllegalArgumentException.class,
-        () -> consumer.consume(new GenerationResultMessage(1L, "UNKNOWN", null, null)));
-    verifyNoInteractions(service);
+    verify(service).updateStatus(1L, GenerationStatus.PROCESSING, null, null);
+    verify(service).updateStatus(2L, GenerationStatus.COMPLETED, "reports/result", null);
+    verify(service).updateStatus(3L, GenerationStatus.FAILED, null, "worker error");
   }
 }

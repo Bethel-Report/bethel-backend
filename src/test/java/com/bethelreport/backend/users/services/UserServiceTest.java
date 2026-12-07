@@ -1,6 +1,5 @@
 package com.bethelreport.backend.users.services;
 
-import org.junit.jupiter.params.ParameterizedTest;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -82,7 +81,7 @@ class UserServiceTest {
   }
 
   @Test
-  void createsUserSuccessfully() {
+  void createsUserOnlyForUnusedEmail() {
     CreateUserRequest request = new CreateUserRequest("user@example.com", "Test User",
         LocalDate.of(1990, 1, 1), "City", "Address", true, false, true, false);
 
@@ -108,6 +107,11 @@ class UserServiceTest {
     assertTrue(response.member());
     assertFalse(response.masonicRelationship());
     assertFalse(response.sponsorship());
+
+    when(userRepository.existsByEmailIgnoreCase("user@example.com")).thenReturn(true);
+    assertThrows(DuplicateEmailException.class, () -> userService.createUser(request));
+    verify(userRepository).saveAndFlush(any(User.class));
+    verify(keycloakUserService).provisionUser("user@example.com", "Test User", null);
   }
 
   @Test
@@ -141,17 +145,6 @@ class UserServiceTest {
   }
 
   @Test
-  void createUserThrowsOnDuplicateEmail() {
-    CreateUserRequest request = new CreateUserRequest("dup@example.com", "User",
-        LocalDate.of(1990, 1, 1), "City", "Address", false, false, false, false);
-
-    when(userRepository.existsByEmailIgnoreCase("dup@example.com")).thenReturn(true);
-
-    assertThrows(DuplicateEmailException.class, () -> userService.createUser(request));
-    verify(userRepository, never()).save(any());
-  }
-
-  @Test
   void removesNewIdentityOnRollbackAfterEmailFailure() {
     CreateUserRequest request = new CreateUserRequest("new@example.com", "New User",
         LocalDate.of(1990, 1, 1), "City", "Address", false, false, false, false);
@@ -177,15 +170,16 @@ class UserServiceTest {
   }
 
   @Test
-  void doesNotSendEmailWhenPersistenceFails() {
+  void skipsInvitationEmailWhenPersistenceFails() {
     CreateUserRequest request = new CreateUserRequest("new@example.com", "New User",
         LocalDate.of(1990, 1, 1), "City", "Address", false, false, false, false);
     when(keycloakUserService.provisionUser("new@example.com", "New User", null))
         .thenReturn("new-identity");
     when(userRepository.saveAndFlush(any(User.class)))
         .thenThrow(new IllegalStateException("Database unavailable"));
-
-    assertThrows(IllegalStateException.class, () -> userService.createUser(request));
+    assertEquals("Database unavailable",
+        assertThrows(IllegalStateException.class, () -> userService.createUser(request))
+            .getMessage());
     verify(keycloakUserService, never()).sendInvitationActionsEmail(any());
   }
 
@@ -211,22 +205,27 @@ class UserServiceTest {
     }
   }
 
-  @ParameterizedTest
-  @org.junit.jupiter.params.provider.CsvSource({
-      "false, ' a@example.com ', 99, true, MEMBRO_ATIVO, 10",
-      "true, gc@example.com, 20, false, CONSELHO_DE_BETHEL, 20", "true, , , , ,"})
-  void listsUsersUsingFiltersWithinAuthorizedScope(boolean global, String email,
-      Long requestedBethel, Boolean active, Role role, Long authorizedBethel) {
-    when(authorizationService.isGrandeConselho(authentication)).thenReturn(global);
+  @Test
+  void listsUsersUsingFiltersWithinAuthorizedScope() {
     var pageable = Pagination.request(0, 20);
-    String expectedEmail = email == null ? null : email.trim();
+    org.junit.jupiter.api.Assertions.assertAll(
+        () -> assertListed(false, new UserFilters(" a@example.com ", 99L, true, Role.MEMBRO_ATIVO),
+            "a@example.com", 10L, pageable),
+        () -> assertListed(true,
+            new UserFilters("gc@example.com", 20L, false, Role.CONSELHO_DE_BETHEL),
+            "gc@example.com", 20L, pageable),
+        () -> assertListed(true, null, null, null, pageable));
+  }
+
+  private void assertListed(boolean global, UserFilters filters, String expectedEmail,
+      Long authorizedBethel, org.springframework.data.domain.Pageable pageable) {
+    when(authorizationService.isGrandeConselho(authentication)).thenReturn(global);
+    Boolean active = filters == null ? null : filters.status();
+    Role role = filters == null ? null : filters.profile();
     User user = buildUser(1L, "listed@example.com", true);
     when(userRepository.searchUsers(expectedEmail, authorizedBethel, active, role, pageable))
         .thenReturn(new PageImpl<>(List.of(user), pageable, 1));
 
-    UserFilters filters = email == null
-        ? null
-        : new UserFilters(email, requestedBethel, active, role);
     Page<UserResponse> result = userService.listUsers(filters, pageable);
 
     assertEquals(1, result.getNumberOfElements());
@@ -235,24 +234,24 @@ class UserServiceTest {
   }
 
   @Test
-  void getsUserById() {
-    User user = buildUser(1L, "a@example.com", true);
-    when(userRepository.findById(1L)).thenReturn(Optional.of(user));
-
+  void readsOrChangesUserOnlyWhenPresentAndManageable() {
+    when(userRepository.findById(1L)).thenReturn(Optional.of(buildUser(1L, "a@example.com", true)));
     UserResponse response = userService.getUserById(1L, authentication);
-
     assertEquals(1L, response.id());
     assertEquals("a@example.com", response.email());
-  }
 
-  @Test
-  void missingUserCannotBeReadOrChanged() {
     org.junit.jupiter.api.Assertions.assertAll(
         () -> assertMissing(() -> userService.getUserById(99L, authentication)),
         () -> assertMissing(() -> userService.activateUser(99L, authentication)),
         () -> assertMissing(() -> userService.deactivateUser(99L, authentication)));
     verify(authorizationService, never()).canManageUsers(authentication, 99L);
     verify(userRepository, never()).save(any());
+
+    when(userRepository.findById(20L))
+        .thenReturn(Optional.of(buildUser(20L, "another@example.com", true)));
+    when(authorizationService.canManageUsers(authentication, 20L)).thenReturn(false);
+    assertThrows(AccessDeniedException.class, () -> userService.getUserById(20L, authentication));
+    verify(authorizationService).canManageUsers(authentication, 20L);
   }
 
   private void assertMissing(org.junit.jupiter.api.function.Executable action) {
@@ -261,18 +260,21 @@ class UserServiceTest {
   }
 
   @Test
-  void deniesManagingUserFromAnotherBethel() {
-    when(userRepository.findById(20L))
-        .thenReturn(Optional.of(buildUser(20L, "another@example.com", true)));
-    when(authorizationService.canManageUsers(authentication, 20L)).thenReturn(false);
+  void rejectsUpdatingUserWithTakenEmail() {
+    User existing = buildUser(1L, "old@example.com", true);
+    when(userRepository.findById(1L)).thenReturn(Optional.of(existing));
+    when(userRepository.existsByEmailIgnoreCase("taken@example.com")).thenReturn(true);
 
-    assertThrows(AccessDeniedException.class, () -> userService.getUserById(20L, authentication));
-    verify(userRepository).findById(20L);
-    verify(authorizationService).canManageUsers(authentication, 20L);
+    UpdateUserRequest taken = new UpdateUserRequest("taken@example.com", "Name",
+        LocalDate.of(1990, 1, 1), "City", "Addr", false, false, false, false);
+    assertThrows(DuplicateEmailException.class,
+        () -> userService.updateUser(1L, taken, authentication));
+    verify(userRepository, never()).save(any());
+    assertEquals("old@example.com", existing.getEmail());
   }
 
   @Test
-  void updatesUserSuccessfully() {
+  void updatesUserWithNewEmail() {
     User existing = buildUser(1L, "old@example.com", true);
     when(userRepository.findById(1L)).thenReturn(Optional.of(existing));
     when(userRepository.existsByEmailIgnoreCase("new@example.com")).thenReturn(false);
@@ -280,41 +282,22 @@ class UserServiceTest {
 
     UpdateUserRequest request = new UpdateUserRequest("new@example.com", "New Name",
         LocalDate.of(1995, 5, 5), "New City", "New Address", true, true, true, true);
-
     UserResponse response = userService.updateUser(1L, request, authentication);
-
     assertEquals("new@example.com", response.email());
     assertEquals("New Name", response.name());
     assertTrue(response.volunteer());
   }
 
   @Test
-  void updateUserAllowsSameEmail() {
-    User existing = buildUser(1L, "same@example.com", true);
+  void updatesUserKeepingOwnEmail() {
+    User existing = buildUser(1L, "new@example.com", true);
     when(userRepository.findById(1L)).thenReturn(Optional.of(existing));
     when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-    UpdateUserRequest request = new UpdateUserRequest("same@example.com", "Updated",
+    UpdateUserRequest same = new UpdateUserRequest("new@example.com", "Updated",
         LocalDate.of(1990, 1, 1), "City", "Addr", false, false, false, false);
-
-    UserResponse response = userService.updateUser(1L, request, authentication);
-
-    assertEquals("same@example.com", response.email());
+    assertEquals("Updated", userService.updateUser(1L, same, authentication).name());
     verify(userRepository, never()).existsByEmailIgnoreCase(any());
-  }
-
-  @Test
-  void updateUserThrowsOnDuplicateEmail() {
-    User existing = buildUser(1L, "old@example.com", true);
-    when(userRepository.findById(1L)).thenReturn(Optional.of(existing));
-    when(userRepository.existsByEmailIgnoreCase("taken@example.com")).thenReturn(true);
-
-    UpdateUserRequest request = new UpdateUserRequest("taken@example.com", "Name",
-        LocalDate.of(1990, 1, 1), "City", "Addr", false, false, false, false);
-
-    assertThrows(DuplicateEmailException.class,
-        () -> userService.updateUser(1L, request, authentication));
-    verify(userRepository, never()).save(any());
   }
 
   @Test
@@ -334,6 +317,10 @@ class UserServiceTest {
   void deletesAndAnonymizesOwnAccountAndRevokesRelatedAccess() {
     User user = buildUser(7L, "owner@example.com", true);
     user.setKeycloakUserId("identity-7");
+    user.setVolunteer(true);
+    user.setMasonicRelationship(true);
+    user.setMember(true);
+    user.setSponsorship(true);
     Invitation acceptedInvitation = new Invitation();
     acceptedInvitation.setEmail("owner@example.com");
     acceptedInvitation.setKeycloakUserId("identity-7");
@@ -350,6 +337,13 @@ class UserServiceTest {
     assertNull(user.getKeycloakUserId());
     assertNotNull(user.getDeletedAt());
     assertNotNull(user.getAnonymizedAt());
+    assertEquals(LocalDate.of(1900, 1, 1), user.getBirthday());
+    assertEquals("Dados removidos", user.getCity());
+    assertEquals("Dados removidos", user.getAddress());
+    assertFalse(user.isVolunteer());
+    assertFalse(user.isMasonicRelationship());
+    assertFalse(user.isMember());
+    assertFalse(user.isSponsorship());
     assertEquals("deleted+7@deleted.invalid", acceptedInvitation.getEmail());
     assertNull(acceptedInvitation.getKeycloakUserId());
     verify(userRepository).save(user);
@@ -377,24 +371,31 @@ class UserServiceTest {
   }
 
   @Test
-  void rejectsOwnAccountDeletionWithoutJwtAuthentication() {
+  void rejectsOwnAccountDeletionWithoutJwtOrExistingAccount() {
     assertThrows(AccessDeniedException.class,
         () -> userService.deleteOwnAccount(mock(Authentication.class)));
     verify(userRepository, never()).findByEmailIgnoreCase(any());
-  }
 
-  @Test
-  void throwsWhenOwnAccountDoesNotExist() {
     when(userRepository.findByEmailIgnoreCase("council@example.com")).thenReturn(Optional.empty());
-
     assertThrows(UserNotFoundException.class, () -> userService.deleteOwnAccount(authentication));
     verify(permissionService, never()).deactivateByUserId(any());
     verify(keycloakUserService, never()).deleteUser(any());
   }
 
   @Test
-  void getsAuthenticatedUserWithPermission() {
+  void getsAuthenticatedUserWithOptionalPermission() {
+    when(userRepository.findByEmailIgnoreCase("council@example.com")).thenReturn(Optional.empty());
+    assertThrows(UserNotFoundException.class,
+        () -> userService.getAuthenticatedUser(authentication));
+
     User user = buildUser(1L, "council@example.com", true);
+    when(userRepository.findByEmailIgnoreCase("council@example.com")).thenReturn(Optional.of(user));
+    when(permissionRepository.findByUserEmail("council@example.com")).thenReturn(Optional.empty());
+    UserProfileResponse withoutPermission = userService.getAuthenticatedUser(authentication);
+    assertEquals(1L, withoutPermission.id());
+    assertEquals("council@example.com", withoutPermission.email());
+    assertNull(withoutPermission.permission());
+
     Bethel bethel = new Bethel();
     bethel.setId(10L);
     bethel.setName("Bethel Test");
@@ -402,40 +403,13 @@ class UserServiceTest {
     permission.setRole(Role.CONSELHO_DE_BETHEL);
     permission.setBethel(bethel);
     permission.setActive(true);
-
-    when(userRepository.findByEmailIgnoreCase("council@example.com")).thenReturn(Optional.of(user));
     when(permissionRepository.findByUserEmail("council@example.com"))
         .thenReturn(Optional.of(permission));
-
     UserProfileResponse response = userService.getAuthenticatedUser(authentication);
-
     assertEquals(1L, response.id());
-    assertEquals("council@example.com", response.email());
     assertEquals(Role.CONSELHO_DE_BETHEL, response.permission().role());
     assertEquals(10L, response.permission().bethelId());
     assertEquals("Bethel Test", response.permission().bethelName());
-  }
-
-  @Test
-  void getsAuthenticatedUserWithoutPermission() {
-    User user = buildUser(1L, "council@example.com", true);
-
-    when(userRepository.findByEmailIgnoreCase("council@example.com")).thenReturn(Optional.of(user));
-    when(permissionRepository.findByUserEmail("council@example.com")).thenReturn(Optional.empty());
-
-    UserProfileResponse response = userService.getAuthenticatedUser(authentication);
-
-    assertEquals(1L, response.id());
-    assertEquals("council@example.com", response.email());
-    assertEquals(null, response.permission());
-  }
-
-  @Test
-  void getAuthenticatedUserThrowsWhenUserNotFound() {
-    when(userRepository.findByEmailIgnoreCase("council@example.com")).thenReturn(Optional.empty());
-
-    assertThrows(UserNotFoundException.class,
-        () -> userService.getAuthenticatedUser(authentication));
   }
 
   private User buildUser(Long id, String email, boolean active) {

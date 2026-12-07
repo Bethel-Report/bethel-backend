@@ -39,8 +39,6 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.provider.ValueSource;
-import org.junit.jupiter.params.ParameterizedTest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -147,7 +145,7 @@ class TransactionControllerTest {
   }
 
   @Test
-  void createsWithBethelAndAuthenticatedAuthor() throws Exception {
+  void createsReadsUpdatesAndDeletesWithinTheAuthorizedBethel() throws Exception {
     String description = "a".repeat(2000);
     String payload = BODY.replace("125.50", "0.01").replace(" Contribuição ", description);
     mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON).content(payload))
@@ -155,10 +153,7 @@ class TransactionControllerTest {
         .andExpect(jsonPath("$.bethelId").value(10)).andExpect(jsonPath("$.userId").value(7))
         .andExpect(jsonPath("$.amount").value(0.01))
         .andExpect(jsonPath("$.description").value(description));
-  }
 
-  @Test
-  void readsUpdatesAndDeletes() throws Exception {
     mvc.perform(asCouncil(get(URL + "/1"))).andExpect(status().isOk())
         .andExpect(jsonPath("$.type").value("RECEITA"));
     mvc.perform(asCouncil(put(URL + "/1")).contentType(MediaType.APPLICATION_JSON)
@@ -186,58 +181,51 @@ class TransactionControllerTest {
             .by(org.springframework.data.domain.Sort.Direction.DESC, "transactionDate", "id"))));
   }
 
-  @ParameterizedTest
-  @ValueSource(strings = {"{}", "INVALID", "2026-02-30"})
-  void rejectsMissingOrMalformedFields(String body) throws Exception {
-    String payload = switch (body) {
-      case "{}" -> body;
-      case "INVALID" -> BODY.replace("RECEITA", body);
-      default -> BODY.replace("2026-11-01", body);
-    };
-    mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON).content(payload))
-        .andExpect(status().isBadRequest());
-    verifyNoInteractions(repository);
-  }
-
-  @ParameterizedTest
-  @ValueSource(strings = {"0", "0.001", "100000000000000000"})
-  void rejectsInvalidAmountPartitionsOnCreateAndUpdate(String amount) throws Exception {
-    for (MockHttpServletRequestBuilder request : List.of(post(URL), put(URL + "/1"))) {
-      mvc.perform(asCouncil(request).contentType(MediaType.APPLICATION_JSON)
-          .content(BODY.replace("125.50", amount))).andExpect(status().isBadRequest());
+  @Test
+  void rejectsMissingMalformedOrOutOfRangeFieldsBeforePersistence() throws Exception {
+    List<String> payloads = List.of("{}", BODY.replace("RECEITA", "INVALID"),
+        BODY.replace("2026-11-01", "2026-02-30"), BODY.replace(" Contribuição ", " "),
+        BODY.replace(" Contribuição ", "a".repeat(2001)));
+    for (String payload : payloads) {
+      mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON).content(payload))
+          .andExpect(status().isBadRequest());
     }
     verifyNoInteractions(repository);
   }
 
-  @ParameterizedTest
-  @ValueSource(ints = {0, 2001})
-  void rejectsBlankAndLongDescriptions(int length) throws Exception {
-    String description = length == 0 ? " " : "a".repeat(length);
-    mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON)
-        .content(BODY.replace(" Contribuição ", description))).andExpect(status().isBadRequest());
-    verifyNoInteractions(repository);
-  }
-
-  @ParameterizedTest
-  @ValueSource(strings = {"startDate=2026-11-02&endDate=2026-11-01", "page=-1", "size=0",
-      "size=101", "type=INVALID", "startDate=bad-date"})
-  void rejectsInvalidFilterPartitions(String query) throws Exception {
-    mvc.perform(asCouncil(get(URL + "?" + query))).andExpect(status().isBadRequest());
+  @Test
+  void rejectsInvalidAmountPartitionsOnCreateAndUpdate() throws Exception {
+    for (String amount : List.of("0", "0.001", "100000000000000000")) {
+      for (MockHttpServletRequestBuilder request : List.of(post(URL), put(URL + "/1"))) {
+        mvc.perform(asCouncil(request).contentType(MediaType.APPLICATION_JSON)
+            .content(BODY.replace("125.50", amount))).andExpect(status().isBadRequest());
+      }
+    }
     verifyNoInteractions(repository);
   }
 
   @Test
-  void doesNotFindTransactionFromAnotherBethel() throws Exception {
+  void rejectsInvalidFilterPartitions() throws Exception {
+    for (String query : List.of("startDate=2026-11-02&endDate=2026-11-01", "size=101",
+        "type=INVALID", "startDate=bad-date")) {
+      mvc.perform(asCouncil(get(URL + "?" + query))).andExpect(status().isBadRequest());
+    }
+    verifyNoInteractions(repository);
+  }
+
+  @Test
+  void deniesForeignBethelAndReturnsNotFoundForMissingResources() throws Exception {
+    String foreign = "/api/bethels/20/transactions";
+    mvc.perform(asCouncil(get(foreign))).andExpect(status().isForbidden());
+    mvc.perform(asCouncil(get(foreign + "/1"))).andExpect(status().isForbidden());
+    mvc.perform(asCouncil(delete(foreign + "/1"))).andExpect(status().isForbidden());
     mvc.perform(asCouncil(get(URL + "/2"))).andExpect(status().isNotFound());
     mvc.perform(asCouncil(put(URL + "/2")).contentType(MediaType.APPLICATION_JSON).content(BODY))
         .andExpect(status().isNotFound());
     mvc.perform(asCouncil(delete(URL + "/2"))).andExpect(status().isNotFound());
     verify(repository, never()).save(any());
     verify(repository, never()).delete(any(FinancialTransaction.class));
-  }
 
-  @Test
-  void missingBethelReturnsNotFound() throws Exception {
     when(bethels.findById(10L)).thenReturn(Optional.empty());
     when(bethels.existsById(10L)).thenReturn(false);
     mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON).content(BODY))

@@ -54,8 +54,7 @@ class PublicationAttachmentServiceTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"pdf, 255044462d, application/pdf, documentos",
-      "png, 89504e470d0a1a0a, image/png, fotos",
+  @CsvSource({"png, 89504e470d0a1a0a, image/png, fotos",
       "mp4, 0000000c667479706d703432, video/mp4, videos"})
   void classifiesUploadByValidatedContentAndPersistsMetadata(String extension, String hex,
       String mime, String category) {
@@ -66,6 +65,8 @@ class PublicationAttachmentServiceTest {
     verify(attachments).saveAndFlush(saved.capture());
     String key = saved.getValue().getObjectKey();
 
+    assertSame(item, saved.getValue().getPublication());
+    assertNotNull(saved.getValue().getCreatedAt());
     assertTrue(key.startsWith(category + "/publicacoes/1/"));
     assertEquals("upload." + extension, result.filename());
     assertEquals(mime, result.contentType());
@@ -76,7 +77,7 @@ class PublicationAttachmentServiceTest {
   }
 
   @Test
-  void storageFailureLeavesOrphanCleanupRegisteredAndNoMetadata() {
+  void failedUploadRetainsCleanupAndRetryPersistsValidatedPdf() {
     byte[] pdf = HexFormat.of().parseHex("255044462d");
     owner.setRole(com.bethelreport.backend.permissions.entities.Role.MEMBRO_ATIVO);
     assertThrowsExactly(AccessDeniedException.class,
@@ -92,6 +93,19 @@ class PublicationAttachmentServiceTest {
     verifyNoInteractions(attachments);
     assertThrowsExactly(EntityNotFoundException.class,
         () -> service.upload(99L, file("pdf", new byte[0]), authentication));
+
+    doNothing().when(storage).upload(any(), any(), anyLong(), any());
+    when(attachments.saveAndFlush(any())).thenAnswer(call -> call.getArgument(0));
+    var retry = service.upload(1L, file("pdf", pdf), authentication);
+    var saved = ArgumentCaptor.forClass(PublicationAttachment.class);
+    verify(attachments).saveAndFlush(saved.capture());
+    String key = saved.getValue().getObjectKey();
+    assertTrue(key.startsWith("documentos/publicacoes/1/"));
+    assertEquals("upload.pdf", retry.filename());
+    assertEquals("application/pdf", retry.contentType());
+    assertEquals(pdf.length, retry.size());
+    verify(storage).upload(eq(key), any(), eq((long) pdf.length), eq("application/pdf"));
+    verify(cleanup).cancelUploadCleanup(key);
   }
 
   @Test
@@ -112,6 +126,13 @@ class PublicationAttachmentServiceTest {
         () -> service.download(1L, 99L, true, authentication));
 
     var page = PageRequest.of(0, 20);
+    var missing = assertThrowsExactly(EntityNotFoundException.class,
+        () -> service.list(99L, true, authentication, page));
+    assertEquals("Publicação não encontrada.", missing.getMessage());
+    var deniedList = assertThrowsExactly(AccessDeniedException.class,
+        () -> service.list(1L, true, jwt("outside"), page));
+    assertEquals("Sem permissão para gerenciar esta publicação.", deniedList.getMessage());
+    verify(attachments, never()).findAllByPublicationIdOrderByIdAsc(anyLong(), any());
     when(attachments.findAllByPublicationIdOrderByIdAsc(1L, page))
         .thenReturn(new PageImpl<>(List.of(attachment), page, 1));
     item.setDisplayUntil(CREATED);
@@ -123,6 +144,12 @@ class PublicationAttachmentServiceTest {
     var download = service.download(1L, 2L, false, authentication);
     assertArrayEquals(new byte[]{1, 2}, download.getBody());
     assertEquals("nosniff", download.getHeaders().getFirst("X-Content-Type-Options"));
+
+    var deniedDelete = assertThrowsExactly(AccessDeniedException.class,
+        () -> service.delete(1L, 2L, authentication));
+    assertEquals("Sem permissão para gerenciar esta publicação.", deniedDelete.getMessage());
+    verify(attachments, never()).delete(any());
+    verifyNoInteractions(cleanup);
 
     owner.setRole(com.bethelreport.backend.permissions.entities.Role.CONSELHO_DE_BETHEL);
     service.delete(1L, 2L, authentication);

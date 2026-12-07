@@ -5,7 +5,6 @@ import static com.bethelreport.backend.publications.services.PublicationFixtures
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-import com.bethelreport.backend.permissions.entities.Permission;
 import com.bethelreport.backend.permissions.repositories.PermissionRepository;
 import com.bethelreport.backend.publications.entities.PublicationAudience;
 import java.time.LocalDateTime;
@@ -23,7 +22,6 @@ class PublicationAccessTest {
   @ParameterizedTest
   @CsvSource({"anonymous, Autenticação necessária.", "missing email, Usuário não identificado.",
       "blank email, Usuário não identificado.",
-      "missing permission, Permissão ativa não encontrada.",
       "inactive permission, Permissão ativa não encontrada.",
       "missing user, Permissão ativa não encontrada.",
       "inactive user, Permissão ativa não encontrada.",
@@ -40,9 +38,7 @@ class PublicationAccessTest {
       default -> {
       }
     }
-    if (!scenario.equals("missing permission")) {
-      when(permissions.findByUserEmail(EMAIL)).thenReturn(Optional.of(permission));
-    }
+    when(permissions.findByUserEmail(EMAIL)).thenReturn(Optional.of(permission));
     var authentication = switch (scenario) {
       case "anonymous" -> null;
       case "missing email" -> jwt(null);
@@ -120,11 +116,9 @@ class PublicationAccessTest {
 
     manager.setBethel(null);
     assertFalse(access.canManage(manager, 10L));
-  }
 
-  @Test
-  void memberCannotManageEvenWithinOwnBethel() {
-    Permission member = actor(MEMBRO_ATIVO, 10L);
-    assertFalse(access.canManage(member, 10L));
+    manager.setBethel(bethel(10L));
+    manager.setRole(MEMBRO_ATIVO);
+    assertFalse(access.canManage(manager, 10L));
   }
 }

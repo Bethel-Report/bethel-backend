@@ -9,6 +9,7 @@ import com.bethelreport.backend.notifications.entities.UserNotification;
 import com.bethelreport.backend.notifications.mappers.NotificationMapper;
 import com.bethelreport.backend.notifications.repositories.NotificationRepository;
 import com.bethelreport.backend.notifications.repositories.UserNotificationRepository;
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.permissions.services.AuthorizationService;
 import com.bethelreport.backend.publications.entities.Publication;
 import com.bethelreport.backend.reports.entities.Report;
@@ -45,9 +46,7 @@ public class NotificationService {
   }
 
   public Page<NotificationResponse> list(Authentication authentication, int page, int size) {
-    if (page < 0 || size < 1 || size > 100) {
-      throw new IllegalArgumentException("Página deve ser >= 0 e tamanho entre 1 e 100.");
-    }
+    Pagination.validate(page, size);
     String email = authenticatedEmail(authentication);
     return userNotificationRepository.findPageByUserEmail(email, PageRequest.of(page, size))
         .map(mapper::toResponse);

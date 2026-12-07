@@ -1,8 +1,9 @@
 package com.bethelreport.backend.permissions.services;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
@@ -21,13 +22,12 @@ import com.bethelreport.backend.permissions.repositories.PermissionRepository;
 import com.bethelreport.backend.users.entities.User;
 import com.bethelreport.backend.users.repositories.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mapstruct.factory.Mappers;
 import org.mockito.Mock;
@@ -112,119 +112,103 @@ class AdministratorServiceTest {
   }
 
   @Test
-  void rejectsDuplicateLink() {
+  void rejectsCreatingLinkForUnknownInactiveOrLinkedUserAndUnknownOrInactiveBethel() {
+    assertThrowsExactly(EntityNotFoundException.class, () -> service.create(request()));
+
     when(users.findById(1L)).thenReturn(Optional.of(user));
-    when(permissions.existsByUserId(1L)).thenReturn(true);
-    assertThrows(IllegalStateException.class, () -> service.create(request()));
-    verify(permissions, never()).save(any());
-  }
-
-  @Test
-  void rejectsUnknownUser() {
-    assertThrows(EntityNotFoundException.class, () -> service.create(request()));
-    verify(permissions, never()).save(any());
-  }
-
-  @Test
-  void rejectsInactiveUser() {
     user.setActive(false);
-    when(users.findById(1L)).thenReturn(Optional.of(user));
-    assertThrows(IllegalArgumentException.class, () -> service.create(request()));
-    verify(permissions, never()).save(any());
-  }
+    assertThrowsExactly(IllegalArgumentException.class, () -> service.create(request()));
+    user.setActive(true);
 
-  @Test
-  void rejectsUnknownBethel() {
-    when(users.findById(1L)).thenReturn(Optional.of(user));
-    assertThrows(EntityNotFoundException.class, () -> service.create(request()));
-    verify(permissions, never()).save(any());
-  }
+    when(permissions.existsByUserId(1L)).thenReturn(true);
+    assertThrowsExactly(IllegalStateException.class, () -> service.create(request()));
+    when(permissions.existsByUserId(1L)).thenReturn(false);
 
-  @Test
-  void rejectsInactiveBethel() {
+    assertThrowsExactly(EntityNotFoundException.class, () -> service.create(request()));
     bethel.setActive(false);
-    when(users.findById(1L)).thenReturn(Optional.of(user));
     when(bethels.findById(10L)).thenReturn(Optional.of(bethel));
-    assertThrows(IllegalArgumentException.class, () -> service.create(request()));
+    assertThrowsExactly(IllegalArgumentException.class, () -> service.create(request()));
     verify(permissions, never()).save(any());
   }
 
   @Test
-  void rejectsMovingToInactiveBethel() {
+  void rejectsInactiveBethelOrInactiveUserAdministratorButAllowsDemotion() {
     bethel.setActive(false);
     when(permissions.findById(2L)).thenReturn(Optional.of(existing));
     when(bethels.findById(10L)).thenReturn(Optional.of(bethel));
-    assertThrows(IllegalArgumentException.class,
+    assertThrowsExactly(IllegalArgumentException.class,
         () -> service.update(2L, new UpdatePermissionRequest(Role.CONSELHO_DE_BETHEL, 10L)));
     verify(permissions, never()).save(any());
-  }
 
-  @Test
-  void rejectsReactivatingLinkForInactiveUser() {
+    bethel.setActive(true);
     user.setActive(false);
     existing.setActive(false);
-    when(permissions.findById(2L)).thenReturn(Optional.of(existing));
-    assertThrows(IllegalArgumentException.class, () -> service.activate(2L));
+    assertEquals("Não é possível atribuir perfil a usuário inativo",
+        assertThrowsExactly(IllegalArgumentException.class, () -> service.activate(2L))
+            .getMessage());
     assertFalse(existing.isActive());
+
+    assertEquals("Não é possível atribuir perfil a usuário inativo",
+        assertThrowsExactly(IllegalArgumentException.class,
+            () -> service.update(2L, new UpdatePermissionRequest(Role.CONSELHO_DE_BETHEL, 10L)))
+            .getMessage());
+    verify(permissions, never()).save(any());
+    when(permissions.save(existing)).thenReturn(existing);
+    assertEquals(Role.MEMBRO_ATIVO,
+        service.update(2L, new UpdatePermissionRequest(Role.MEMBRO_ATIVO, 10L)).role());
+    assertEquals(Role.MEMBRO_ATIVO, existing.getRole());
   }
 
   @Test
-  void listsActiveAdministrators() {
+  void listsActiveAdministratorsOnlyForExistingBethel() {
+    var page = Pagination.request(0, 20);
+    assertThrowsExactly(EntityNotFoundException.class,
+        () -> service.findAdministratorsByBethelId(10L, page));
+
     when(bethels.existsById(10L)).thenReturn(true);
     when(permissions.findAllByBethelIdAndRoleAndActiveTrueAndUserActiveTrueOrderByIdAsc(10L,
-        Role.CONSELHO_DE_BETHEL, Pagination.request(0, 20)))
-        .thenReturn(new PageImpl<>(List.of(existing), Pagination.request(0, 20), 1));
-    assertEquals(1L, service.findAdministratorsByBethelId(10L, Pagination.request(0, 20))
-        .getContent().getFirst().userId());
+        Role.CONSELHO_DE_BETHEL, page))
+        .thenReturn(new PageImpl<>(List.of(existing), page, 1), Page.empty(page));
+    assertEquals(1L,
+        service.findAdministratorsByBethelId(10L, page).getContent().getFirst().userId());
+    assertTrue(service.findAdministratorsByBethelId(10L, page).isEmpty());
   }
 
   @Test
-  void listsEmptyBethel() {
-    when(bethels.existsById(10L)).thenReturn(true);
-    when(permissions.findAllByBethelIdAndRoleAndActiveTrueAndUserActiveTrueOrderByIdAsc(10L,
-        Role.CONSELHO_DE_BETHEL, Pagination.request(0, 20)))
-        .thenReturn(Page.empty(Pagination.request(0, 20)));
-    assertTrue(service.findAdministratorsByBethelId(10L, Pagination.request(0, 20)).isEmpty());
-  }
-
-  @Test
-  void rejectsListingUnknownBethel() {
-    assertThrows(EntityNotFoundException.class,
-        () -> service.findAdministratorsByBethelId(10L, Pagination.request(0, 20)));
-  }
-
-  @ParameterizedTest
-  @EnumSource(value = Role.class, names = "GRANDE_CONSELHO", mode = EnumSource.Mode.EXCLUDE)
-  void otherRolesCannotManageAdministrators(Role role) {
-    actor.setRole(role);
+  void otherRolesCannotManageAdministrators() {
     when(permissions.findById(2L)).thenReturn(Optional.of(existing));
-    assertThrows(AccessDeniedException.class, () -> service.create(request()));
-    assertThrows(AccessDeniedException.class,
-        () -> service.update(2L, new UpdatePermissionRequest(Role.MEMBRO_ATIVO, 10L)));
-    assertThrows(AccessDeniedException.class, () -> service.delete(2L));
-    assertThrows(AccessDeniedException.class, () -> service.activate(2L));
-    assertThrows(AccessDeniedException.class, () -> service.deactivate(2L));
-    assertThrows(AccessDeniedException.class,
-        () -> service.findAdministratorsByBethelId(10L, Pagination.request(0, 20)));
+    assertAll(Arrays.stream(Role.values()).filter(role -> role != Role.GRANDE_CONSELHO)
+        .map(role -> () -> {
+          actor.setRole(role);
+          assertAll(role.name(),
+              () -> assertThrowsExactly(AccessDeniedException.class,
+                  () -> service.create(request())),
+              () -> assertThrowsExactly(AccessDeniedException.class,
+                  () -> service.update(2L, new UpdatePermissionRequest(Role.MEMBRO_ATIVO, 10L))),
+              () -> assertThrowsExactly(AccessDeniedException.class, () -> service.delete(2L)),
+              () -> assertThrowsExactly(AccessDeniedException.class, () -> service.activate(2L)),
+              () -> assertThrowsExactly(AccessDeniedException.class, () -> service.deactivate(2L)),
+              () -> assertThrowsExactly(AccessDeniedException.class,
+                  () -> service.findAdministratorsByBethelId(10L, Pagination.request(0, 20))));
+        }));
     verify(permissions, never()).save(any());
     verify(permissions, never()).delete(any(Permission.class));
   }
 
   @Test
-  void localCouncilCannotPromoteMemberToAdministrator() {
+  void deniesPromotionByLocalCouncilAndCreationByInactiveGrandCouncil() {
+    actor.setActive(false);
+    assertThrowsExactly(AccessDeniedException.class, () -> service.create(request()));
+
+    actor.setActive(true);
     actor.setRole(Role.CONSELHO_DE_BETHEL);
     existing.setRole(Role.MEMBRO_ATIVO);
     when(permissions.findById(2L)).thenReturn(Optional.of(existing));
     when(bethels.findById(10L)).thenReturn(Optional.of(bethel));
-    assertThrows(AccessDeniedException.class,
+    assertThrowsExactly(AccessDeniedException.class,
         () -> service.update(2L, new UpdatePermissionRequest(Role.CONSELHO_DE_BETHEL, 10L)));
     assertEquals(Role.MEMBRO_ATIVO, existing.getRole());
-  }
-
-  @Test
-  void inactiveGrandCouncilCannotCreateLink() {
-    actor.setActive(false);
-    assertThrows(AccessDeniedException.class, () -> service.create(request()));
+    verify(permissions, never()).save(any());
   }
 
   private CreatePermissionRequest request() {

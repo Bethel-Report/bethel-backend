@@ -1,6 +1,7 @@
 package com.bethelreport.backend.transactions.services;
 
 import com.bethelreport.backend.bethel.repositories.BethelRepository;
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.permissions.services.AuthorizationService;
 import com.bethelreport.backend.transactions.dtos.TransactionOverview;
 import com.bethelreport.backend.transactions.dtos.TransactionPage;
@@ -123,10 +124,8 @@ public class TransactionService {
     if (startDate != null && endDate != null && startDate.isAfter(endDate)) {
       throw new IllegalArgumentException("Data inicial deve ser anterior ou igual à data final.");
     }
-    if (page < 0 || size < 1 || size > 100) {
-      throw new IllegalArgumentException(
-          "Página deve ser maior ou igual a zero e tamanho entre 1 e 100.");
-    }
+    Pagination.validate(page, size,
+        "Página deve ser maior ou igual a zero e tamanho entre 1 e 100.");
   }
 
   private void requireAccess(Long bethelId, Authentication authentication) {
