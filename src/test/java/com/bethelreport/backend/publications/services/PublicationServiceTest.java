@@ -60,6 +60,7 @@ class PublicationServiceTest {
     author.setRole(CONSELHO_DE_BETHEL);
     var created = service.create(request, authentication);
     assertEquals(7L, created.authorId());
+    assertNotNull(created.createdAt());
     assertEquals("Title", created.title());
     verify(notifications).notifyPublication(published.get());
     when(publications.findForUpdate(1L)).thenReturn(Optional.of(published.get()));
@@ -77,17 +78,13 @@ class PublicationServiceTest {
     assertEquals(10L, updated.bethelId());
     assertThrowsExactly(AccessDeniedException.class, () -> service.update(1L,
         request(ACTIVITY, 20L, BETHELS, Set.of(20L), Set.of()), authentication));
+    editor.setBethel(bethel(20L));
+    var foreignEdit = request(ACTIVITY, 20L, BETHELS, Set.of(20L), Set.of());
+    var denied = assertThrowsExactly(AccessDeniedException.class,
+        () -> service.update(1L, foreignEdit, jwt("editor")));
+    assertEquals("Sem permissão para gerenciar esta publicação.", denied.getMessage());
+    assertEquals("Edited", published.get().getTitle());
     assertEquals(10L, published.get().getBethel().getId());
-  }
-
-  @ParameterizedTest
-  @CsvSource({"-1, 1", "0, 0", "0, 101"})
-  void rejectsOutOfRangePaginationBeforeQuerying(int page, int size) {
-    when(permissions.findByUserEmail(EMAIL))
-        .thenReturn(Optional.of(actor(CONSELHO_DE_BETHEL, 10L)));
-    assertThrowsExactly(IllegalArgumentException.class, () -> service.list(page, size,
-        Sort.Direction.ASC, null, null, null, false, authentication));
-    verifyNoInteractions(publications);
   }
 
   @ParameterizedTest

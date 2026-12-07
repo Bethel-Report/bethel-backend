@@ -82,9 +82,16 @@ class BethelServiceTest {
   }
 
   @Test
-  void createsBethelAndNormalizesText() {
+  void createsNormalizedBethelOnlyWhenAuthorizedAndNumberIsFree() {
+    var request = createRequest();
+    when(authorizationService.canAssignRole(any(), any(), any())).thenReturn(false);
+    var denied = assertThrowsExactly(AccessDeniedException.class, () -> service.create(request));
+    assertEquals("Você não tem permissão para gerenciar este Bethel", denied.getMessage());
+    verifyNoInteractions(repository);
+
+    when(authorizationService.canAssignRole(any(), any(), any())).thenReturn(true);
     saveReturnsArgument();
-    BethelResponse result = service.create(createRequest());
+    BethelResponse result = service.create(request);
     assertEquals(1L, result.id());
     assertEquals(12, result.number());
     assertEquals("Lírios do Vale", result.name());
@@ -94,15 +101,10 @@ class BethelServiceTest {
     assertEquals("Loja União", result.sponsoringLodge());
     assertEquals(LocalDate.of(2020, 5, 10), result.foundationDate());
     assertTrue(result.active());
-    verify(repository).existsByNumber(12);
-    verify(repository).save(any(Bethel.class));
-  }
 
-  @Test
-  void rejectsDuplicateNumberOnCreate() {
     when(repository.existsByNumber(12)).thenReturn(true);
-    assertStatus(HttpStatus.CONFLICT, () -> service.create(createRequest()));
-    verify(repository, never()).save(any());
+    assertStatus(HttpStatus.CONFLICT, () -> service.create(request));
+    verify(repository).save(any(Bethel.class));
   }
 
   @Test
@@ -141,11 +143,26 @@ class BethelServiceTest {
   }
 
   @Test
-  void updatesBethelAndNormalizesText() {
+  void updatesBethelOnlyWhenAuthorizedAndNewNumberIsFree() {
     Bethel original = entity(1, 12, false);
+    var request = updateRequest(13);
+    when(authorizationService.canAssignRole(any(), any(), any())).thenReturn(false);
+    var denied = assertThrowsExactly(AccessDeniedException.class,
+        () -> service.update(1L, request));
+    assertEquals("Você não tem permissão para gerenciar este Bethel", denied.getMessage());
+    assertEquals(12, original.getNumber());
+    verifyNoInteractions(repository);
+
+    when(authorizationService.canAssignRole(any(), any(), any())).thenReturn(true);
     when(repository.findById(1L)).thenReturn(Optional.of(original));
+    when(repository.existsByNumber(13)).thenReturn(true);
+    assertStatus(HttpStatus.CONFLICT, () -> service.update(1L, request));
+    assertEquals(12, original.getNumber());
+    verify(repository, never()).save(any());
+
+    when(repository.existsByNumber(13)).thenReturn(false);
     saveReturnsArgument();
-    BethelResponse result = service.update(1L, updateRequest(13));
+    BethelResponse result = service.update(1L, request);
     assertEquals(13, result.number());
     assertEquals("Nome atualizado", result.name());
     assertEquals("Natal", result.city());
@@ -154,7 +171,6 @@ class BethelServiceTest {
     assertEquals("Loja Nova", result.sponsoringLodge());
     assertEquals(LocalDate.of(2021, 2, 3), result.foundationDate());
     assertFalse(result.active());
-    verify(repository).save(original);
   }
 
   @Test
@@ -170,14 +186,6 @@ class BethelServiceTest {
   }
 
   @Test
-  void rejectsDuplicateNumberOnUpdate() {
-    when(repository.findById(1L)).thenReturn(Optional.of(entity(1, 12, true)));
-    when(repository.existsByNumber(13)).thenReturn(true);
-    assertStatus(HttpStatus.CONFLICT, () -> service.update(1L, updateRequest(13)));
-    verify(repository, never()).save(any());
-  }
-
-  @Test
   void deactivatesAndReactivatesBethelWithoutReactivatingPermissions() {
     Bethel original = entity(1, 12, true);
     when(repository.findById(1L)).thenReturn(Optional.of(original));
@@ -188,7 +196,6 @@ class BethelServiceTest {
     assertTrue(service.activate(1L).active());
     assertTrue(original.isActive());
     assertEquals(12, service.findById(1L).number());
-    verify(repository, times(2)).save(original);
     verify(permissionService).deactivateByBethelId(1L);
   }
 

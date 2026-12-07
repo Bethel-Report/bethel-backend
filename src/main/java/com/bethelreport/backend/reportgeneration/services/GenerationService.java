@@ -1,6 +1,7 @@
 package com.bethelreport.backend.reportgeneration.services;
 
 import com.bethelreport.backend.bethel.repositories.BethelRepository;
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.permissions.services.AuthorizationService;
 import com.bethelreport.backend.reportgeneration.dtos.CreateGenerationRequest;
 import com.bethelreport.backend.reportgeneration.dtos.GenerationDownload;
@@ -105,7 +106,8 @@ public class GenerationService {
 
   public GenerationPage list(Long bethelId, int page, int size, Authentication authentication) {
     requireAccess(bethelId, authentication);
-    validatePagination(page, size);
+    Pagination.validate(page, size,
+        "Página deve ser maior ou igual a zero e tamanho entre 1 e 100.");
     if (!bethels.existsById(bethelId)) {
       throw new EntityNotFoundException("Bethel não encontrado.");
     }
@@ -175,13 +177,6 @@ public class GenerationService {
   private void validatePeriod(CreateGenerationRequest request) {
     if (request.periodStart().isAfter(request.periodEnd())) {
       throw new IllegalArgumentException("Data inicial deve ser anterior ou igual à data final.");
-    }
-  }
-
-  private void validatePagination(int page, int size) {
-    if (page < 0 || size < 1 || size > 100) {
-      throw new IllegalArgumentException(
-          "Página deve ser maior ou igual a zero e tamanho entre 1 e 100.");
     }
   }
 

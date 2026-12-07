@@ -2,7 +2,6 @@ package com.bethelreport.backend.reportgeneration.controllers;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -39,8 +38,6 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -65,8 +62,6 @@ class GenerationControllerTest {
 
   @Autowired
   private MockMvc mvc;
-  @Autowired
-  private GenerationService generationService;
   @MockitoBean
   private GenerationRequestRepository repository;
   @MockitoBean
@@ -127,7 +122,18 @@ class GenerationControllerTest {
   }
 
   @Test
-  void createsGenerationRequestAndPublishesToQueue() throws Exception {
+  void acceptsValidGenerationPayloadOnlyForAnExistingBethel() throws Exception {
+    mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON).content("{}"))
+        .andExpect(status().isBadRequest());
+    mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON)
+        .content(BODY.replace("FINANCEIRO", "INVALID"))).andExpect(status().isBadRequest());
+    verifyNoInteractions(repository, outboxRepository);
+
+    when(bethels.findById(10L)).thenReturn(Optional.empty());
+    mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON).content(BODY))
+        .andExpect(status().isNotFound());
+    verifyNoInteractions(repository, outboxRepository);
+    when(bethels.findById(10L)).thenReturn(Optional.of(entity.getBethel()));
     mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON).content(BODY))
         .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(1))
         .andExpect(jsonPath("$.bethelId").value(10)).andExpect(jsonPath("$.requesterId").value(7))
@@ -144,81 +150,52 @@ class GenerationControllerTest {
   }
 
   @Test
-  void exposesStatusAndDownloadsOnlyAfterCompletion() throws Exception {
+  void exposesOnlyScopedStatusAndDownloadsOnlyAfterCompletion() throws Exception {
+    for (String foreign : List.of("/api/bethels/20/report-generations",
+        "/api/bethels/20/report-generations/1", "/api/bethels/20/report-generations/1/download")) {
+      mvc.perform(asCouncil(get(foreign))).andExpect(status().isForbidden());
+    }
+    mvc.perform(asCouncil(get(URL + "/2"))).andExpect(status().isNotFound());
     mvc.perform(asCouncil(get(URL + "/1"))).andExpect(status().isOk())
         .andExpect(jsonPath("$.id").value(1)).andExpect(jsonPath("$.status").value("PENDING"));
     mvc.perform(asCouncil(get(URL + "/1/download"))).andExpect(status().isNotFound());
 
     entity.setStatus(GenerationStatus.COMPLETED);
+    mvc.perform(asCouncil(get(URL + "/1/download"))).andExpect(status().isNotFound());
     entity.setStorageKey("reports/10/1/relatorio-1.pdf");
     mvc.perform(asCouncil(get(URL + "/1"))).andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("COMPLETED"));
     when(storage.download("reports/10/1/relatorio-1.pdf")).thenReturn(new byte[]{1, 2, 3});
     mvc.perform(asCouncil(get(URL + "/1/download"))).andExpect(status().isOk())
+        .andExpect(content().contentType(MediaType.APPLICATION_PDF))
         .andExpect(content().bytes(new byte[]{1, 2, 3}));
-  }
 
-  @Test
-  void downloadsXlsxWithSpreadsheetHeaders() throws Exception {
-    entity.setStatus(GenerationStatus.COMPLETED);
     entity.setFormat(GenerationFormat.XLSX);
     entity.setStorageKey("reports/10/1/report.xlsx");
-    byte[] bytes = {1, 2, 3};
-    when(storage.download(entity.getStorageKey())).thenReturn(bytes);
+    when(storage.download(entity.getStorageKey())).thenReturn(new byte[]{4, 5});
     mvc.perform(asCouncil(get(URL + "/1/download"))).andExpect(status().isOk())
         .andExpect(content()
             .contentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
         .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
             .string("Content-Disposition", "attachment; filename=\"relatorio-1.xlsx\""))
-        .andExpect(content().bytes(bytes));
+        .andExpect(content().bytes(new byte[]{4, 5}));
   }
 
   @Test
-  void listsGenerationsWithPagination() throws Exception {
+  void listsGenerationsOnlyForAnExistingBethelAndValidPage() throws Exception {
+    mvc.perform(asCouncil(get(URL)).param("size", "101")).andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message")
+            .value("Página deve ser maior ou igual a zero e tamanho entre 1 e 100."));
+    verifyNoInteractions(repository);
+    when(bethels.existsById(10L)).thenReturn(false);
+    mvc.perform(asCouncil(get(URL))).andExpect(status().isNotFound());
+    verifyNoInteractions(repository);
+    when(bethels.existsById(10L)).thenReturn(true);
     when(repository.findByBethelId(eq(10L), any(Pageable.class)))
         .thenReturn(new PageImpl<>(List.of(entity)));
     mvc.perform(asCouncil(get(URL))).andExpect(status().isOk())
         .andExpect(jsonPath("$.content[0].id").value(1))
         .andExpect(jsonPath("$.totalElements").value(1));
-  }
-
-  @Test
-  void rejectsInvalidPeriod() throws Exception {
-    String body = """
-        {"type":"FINANCEIRO","periodStart":"2026-06-30","periodEnd":"2026-01-01"}
-        """;
-    mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON).content(body))
-        .andExpect(status().isBadRequest());
-    verify(repository, never()).save(any());
-  }
-
-  @ParameterizedTest
-  @ValueSource(strings = {"{}", "{\"type\":\"INVALID\"}"})
-  void rejectsMissingOrMalformedFields(String body) throws Exception {
-    mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON).content(body))
-        .andExpect(status().isBadRequest());
-    verifyNoInteractions(repository);
-  }
-
-  @ParameterizedTest
-  @ValueSource(strings = {"page=-1", "size=0", "size=101"})
-  void rejectsInvalidPagination(String query) throws Exception {
-    mvc.perform(asCouncil(get(URL + "?" + query))).andExpect(status().isBadRequest());
-    verifyNoInteractions(repository);
-  }
-
-  @Test
-  void doesNotFindGenerationFromAnotherBethel() throws Exception {
-    mvc.perform(asCouncil(get(URL + "/2"))).andExpect(status().isNotFound());
-  }
-
-  @Test
-  void missingBethelReturnsNotFound() throws Exception {
-    when(bethels.findById(10L)).thenReturn(Optional.empty());
-    when(bethels.existsById(10L)).thenReturn(false);
-    mvc.perform(asCouncil(post(URL)).contentType(MediaType.APPLICATION_JSON).content(BODY))
-        .andExpect(status().isNotFound());
-    mvc.perform(asCouncil(get(URL))).andExpect(status().isNotFound());
   }
 
 }

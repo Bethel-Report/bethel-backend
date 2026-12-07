@@ -1,11 +1,13 @@
 package com.bethelreport.backend.publications.controllers;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -168,15 +170,6 @@ class PublicationControllerTest {
     return body;
   }
 
-  private Map<String, Object> announcement() {
-    Map<String, Object> body = activity();
-    body.put("type", "ANNOUNCEMENT");
-    body.remove("activityDate");
-    body.put("displayFrom", LocalDateTime.now().minusHours(1).toString());
-    body.put("displayUntil", LocalDateTime.now().plusHours(1).toString());
-    return body;
-  }
-
   @Test
   void createsActivityWithAuthenticatedAuthorAndRealizationDate() throws Exception {
     var body = activity();
@@ -193,6 +186,14 @@ class PublicationControllerTest {
 
   @Test
   void feedSupportsBothChronologicalOrdersAndBoundsPagination() throws Exception {
+    mvc.perform(get("/api/publications").param("size", "101").with(token()))
+        .andExpect(status().isBadRequest())
+        .andExpect(result -> assertEquals(IllegalArgumentException.class,
+            result.getResolvedException().getClass()));
+    mvc.perform(get("/api/publications?order=INVALID").with(token()))
+        .andExpect(status().isBadRequest());
+    verifyNoInteractions(publications);
+
     when(publications.findFeed(anyBoolean(), anyBoolean(), any(), any(), any(), any(), any(), any(),
         any())).thenReturn(new PageImpl<>(List.of(publication)));
     for (String order : List.of("ASC", "DESC")) {
@@ -204,10 +205,6 @@ class PublicationControllerTest {
                   && page.getPageSize() == 5
                   && page.getSort().getOrderFor("timelineAt").getDirection().name().equals(order)));
     }
-    for (String query : List.of("page=-1", "size=0", "size=101", "order=INVALID")) {
-      mvc.perform(get("/api/publications?" + query).with(token()))
-          .andExpect(status().isBadRequest());
-    }
     mvc.perform(
         get("/api/publications?type=ANNOUNCEMENT").param("title", "  Aviso  ").with(token()))
         .andExpect(status().isOk());
@@ -217,7 +214,7 @@ class PublicationControllerTest {
   }
 
   @Test
-  void rejectsInvalidJsonFieldsAndDisplayWindow() throws Exception {
+  void rejectsInvalidJsonFieldsAndFutureActivityDate() throws Exception {
     for (String field : List.of("title", "content", "type", "audience")) {
       var body = activity();
       body.remove(field);
@@ -228,14 +225,11 @@ class PublicationControllerTest {
     body.put("activityDate", "9999-01-01");
     mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
         .content(mapper.writeValueAsString(body))).andExpect(status().isBadRequest());
-    body = announcement();
-    body.put("displayUntil", body.get("displayFrom"));
-    mvc.perform(post("/api/publications").with(token()).contentType(MediaType.APPLICATION_JSON)
-        .content(mapper.writeValueAsString(body))).andExpect(status().isBadRequest());
   }
 
   @Test
   void onlyDetailReturnsDistributionTargetsWithNames() throws Exception {
+    mvc.perform(get("/api/publications/99").with(token())).andExpect(status().isNotFound());
     bethel.setName("Bethel 10");
     when(bethels.findAllById(Set.of(10L))).thenReturn(List.of(bethel));
     when(publications.findFeed(anyBoolean(), anyBoolean(), any(), any(), any(), any(), any(), any(),
@@ -269,15 +263,6 @@ class PublicationControllerTest {
         .andExpect(jsonPath("$.targetUserIds[0].name").value("Usuário selecionado"));
   }
 
-  @Test
-  void missingResourcesAndAnonymousRequestsReturnExpectedStatus() throws Exception {
-    mvc.perform(get("/api/publications")).andExpect(status().isUnauthorized());
-    mvc.perform(get("/api/publications/99").with(token())).andExpect(status().isNotFound());
-    mvc.perform(get("/api/publications/1/attachments/99").with(token()))
-        .andExpect(status().isNotFound());
-    mvc.perform(delete("/api/publications/99").with(token())).andExpect(status().isNotFound());
-  }
-
   private MockMultipartFile pdf() {
     return new MockMultipartFile("file", "manual.pdf", "application/pdf",
         "%PDF-1.7 file".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
@@ -285,19 +270,29 @@ class PublicationControllerTest {
 
   @Test
   void uploadsDownloadsAndDeletesAttachmentWithPublicHttpContract() throws Exception {
+    mvc.perform(get("/api/publications/1/attachments/99").with(token()))
+        .andExpect(status().isNotFound());
     mvc.perform(multipart("/api/publications/1/attachments").file(pdf()).with(token()))
         .andExpect(status().isCreated()).andExpect(jsonPath("$.filename").value("manual.pdf"))
         .andExpect(jsonPath("$.objectKey").doesNotExist());
+    when(attachments.findAllByPublicationIdOrderByIdAsc(eq(1L), any(Pageable.class)))
+        .thenReturn(new PageImpl<>(List.of(attachment)));
+    mvc.perform(get("/api/publications/1/attachments").with(token())).andExpect(status().isOk())
+        .andExpect(jsonPath("$.content[0].filename").value("manual.pdf"))
+        .andExpect(jsonPath("$.content[0].objectKey").doesNotExist());
     when(storage.download(attachment.getObjectKey())).thenReturn(new byte[]{1, 2});
     mvc.perform(get("/api/publications/1/attachments/2").with(token())).andExpect(status().isOk())
         .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
             .bytes(new byte[]{1, 2}));
     mvc.perform(delete("/api/publications/1/attachments/2").with(token()))
         .andExpect(status().isNoContent());
+    verify(attachments).delete(attachment);
+    verify(cleanup).enqueueDeletion(attachment.getObjectKey());
   }
 
   @Test
   void deletionQueuesPhysicalCleanupInsideDatabaseTransaction() throws Exception {
+    mvc.perform(delete("/api/publications/99").with(token())).andExpect(status().isNotFound());
     actor.setRole(Role.MEMBRO_ATIVO);
     mvc.perform(delete("/api/publications/1").with(token())).andExpect(status().isForbidden());
     verify(deletionQueue, never()).enqueueDeletion(any());

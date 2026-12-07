@@ -11,8 +11,8 @@ import com.bethelreport.backend.reportgeneration.dtos.CreateGenerationRequest;
 import com.bethelreport.backend.reportgeneration.entities.GenerationFormat;
 import com.bethelreport.backend.reportgeneration.entities.GenerationOutbox;
 import com.bethelreport.backend.reportgeneration.entities.GenerationRequest;
-import com.bethelreport.backend.reportgeneration.entities.GenerationType;
 import com.bethelreport.backend.reportgeneration.entities.GenerationStatus;
+import com.bethelreport.backend.reportgeneration.entities.GenerationType;
 import com.bethelreport.backend.reportgeneration.mappers.GenerationMapperImpl;
 import com.bethelreport.backend.reportgeneration.repositories.GenerationOutboxRepository;
 import com.bethelreport.backend.reportgeneration.repositories.GenerationRequestRepository;
@@ -22,8 +22,6 @@ import com.bethelreport.backend.users.repositories.UserRepository;
 import java.time.LocalDate;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -50,9 +48,19 @@ class GenerationServiceTest {
     verifyNoInteractions(requests, bethels, users, outbox);
 
     when(authorization.canManageBethel(10L, authentication)).thenReturn(true);
+    var inverted = new CreateGenerationRequest(GenerationType.FINANCEIRO, null, date.plusDays(1),
+        date);
+    var periodError = assertThrowsExactly(IllegalArgumentException.class,
+        () -> service.create(10L, inverted, authentication));
+    assertEquals("Data inicial deve ser anterior ou igual à data final.", periodError.getMessage());
+    verifyNoInteractions(requests, bethels, users, outbox);
+
     var bethel = new Bethel();
     bethel.setId(10L);
     when(bethels.findById(10L)).thenReturn(Optional.of(bethel));
+    assertEquals("Usuário não encontrado.", assertThrowsExactly(AccessDeniedException.class,
+        () -> service.create(10L, input, authentication)).getMessage());
+    verifyNoInteractions(requests, outbox);
     var requester = new User();
     requester.setId(7L);
     requester.setEmail(email);
@@ -65,9 +73,11 @@ class GenerationServiceTest {
 
     var response = service.create(10L, input, authentication);
     var row = ArgumentCaptor.forClass(GenerationOutbox.class);
-    var writes = inOrder(requests, outbox);
-    writes.verify(requests).save(any());
-    writes.verify(outbox).save(row.capture());
+    verify(outbox).save(row.capture());
+    var saved = ArgumentCaptor.forClass(GenerationRequest.class);
+    verify(requests).save(saved.capture());
+    assertNotNull(saved.getValue().getCreatedAt());
+    assertNotNull(saved.getValue().getUpdatedAt());
     assertEquals(1L, response.id());
     assertEquals(PENDING, response.status());
     assertEquals(7L, response.requesterId());
@@ -75,22 +85,30 @@ class GenerationServiceTest {
     assertEquals(response.id(), row.getValue().getGenerationRequestId());
     assertEquals(email, row.getValue().getRecipientEmail());
     assertEquals(GenerationFormat.PDF, row.getValue().getFormat());
+    assertEquals(GenerationType.FINANCEIRO, row.getValue().getGenerationType());
+    assertEquals(date, row.getValue().getPeriodStart());
+    assertEquals(date, row.getValue().getPeriodEnd());
+    assertNotNull(row.getValue().getCreatedAt());
+    assertNotNull(row.getValue().getNextAttemptAt());
     assertFalse(row.getValue().isPublished());
   }
 
-  @ParameterizedTest
-  @EnumSource(GenerationStatus.class)
-  void appliesAllowedWorkerTransitionsForCurrentStatus(GenerationStatus current) {
-    switch (current) {
-      case PENDING -> assertAll(() -> assertTransition(current, PROCESSING),
-          () -> assertRejected(current, COMPLETED));
-      case PROCESSING -> assertAll(() -> assertTransition(current, COMPLETED),
-          () -> assertTransition(current, FAILED), () -> assertRejected(current, PENDING));
-      case COMPLETED -> assertAll(() -> assertIgnored(current, PROCESSING),
-          () -> assertIgnored(current, COMPLETED));
-      case FAILED -> assertAll(() -> assertIgnored(current, PROCESSING),
-          () -> assertRejected(current, COMPLETED));
-    }
+  @Test
+  void appliesOnlyAllowedWorkerTransitionsForEachStatus() {
+    when(requests.findById(99L)).thenReturn(Optional.empty());
+    assertThrowsExactly(jakarta.persistence.EntityNotFoundException.class,
+        () -> service.updateStatus(99L, PROCESSING, null));
+    assertAll(() -> assertTransition(PENDING, PROCESSING), () -> assertRejected(PENDING, COMPLETED),
+        this::assertMissingFileKeyRejected, () -> assertTransition(PROCESSING, COMPLETED),
+        () -> assertTransition(PROCESSING, FAILED), () -> assertRejected(PROCESSING, PENDING),
+        () -> assertIgnored(COMPLETED, PROCESSING), () -> assertIgnored(COMPLETED, COMPLETED),
+        () -> assertIgnored(FAILED, PROCESSING), () -> assertRejected(FAILED, COMPLETED));
+
+    var request = request(PROCESSING);
+    service.updateStatus(1L, FAILED, "worker error");
+    assertEquals(FAILED, request.getStatus());
+    assertNull(request.getStorageKey());
+    assertEquals("worker error", request.getFailureReason());
   }
 
   private void assertTransition(GenerationStatus current, GenerationStatus incoming) {
@@ -100,6 +118,7 @@ class GenerationServiceTest {
     assertEquals(incoming, request.getStatus());
     assertEquals(incoming == COMPLETED ? "report-key" : null, request.getStorageKey());
     assertEquals("reason", request.getFailureReason());
+    assertNotNull(request.getUpdatedAt());
     verify(requests).save(request);
   }
 
@@ -121,8 +140,8 @@ class GenerationServiceTest {
     verify(requests, never()).save(any());
   }
 
-  @Test
-  void requiresFileKeyBeforeCompleting() {
+  private void assertMissingFileKeyRejected() {
+    clearInvocations(requests);
     var request = request(PROCESSING);
     assertAll(
         () -> assertThrowsExactly(IllegalArgumentException.class,

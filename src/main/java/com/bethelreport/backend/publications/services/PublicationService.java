@@ -2,6 +2,7 @@ package com.bethelreport.backend.publications.services;
 
 import com.bethelreport.backend.bethel.repositories.BethelRepository;
 import com.bethelreport.backend.notifications.services.NotificationService;
+import com.bethelreport.backend.pagination.Pagination;
 import com.bethelreport.backend.permissions.entities.Permission;
 import com.bethelreport.backend.permissions.entities.Role;
 import com.bethelreport.backend.publications.dtos.PublicationDetailResponse;
@@ -70,9 +71,7 @@ public class PublicationService {
   public Page<PublicationResponse> list(int page, int size, Sort.Direction order, Long bethelFilter,
       PublicationType type, String title, boolean management, Authentication authentication) {
     Permission actor = access.actor(authentication);
-    if (page < 0 || size < 1 || size > 100) {
-      throw new IllegalArgumentException("Página deve ser >= 0 e tamanho entre 1 e 100.");
-    }
+    Pagination.validate(page, size);
     Long bethelId = actor.getBethel() == null ? null : actor.getBethel().getId();
     if (management) {
       access.requireManagement(actor, bethelId);

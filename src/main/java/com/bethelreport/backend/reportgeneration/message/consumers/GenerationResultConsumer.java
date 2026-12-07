@@ -19,10 +19,10 @@ public class GenerationResultConsumer {
 
   @RabbitListener(queues = "${app.messaging.report.result-queue}")
   public void consume(GenerationResultMessage message) {
-    log.info("Resultado recebido para solicitação {}: {}", message.generationRequestId(),
-        message.status());
     GenerationStatus status = GenerationStatus.valueOf(message.status());
     generationService.updateStatus(message.generationRequestId(), status, message.storageKey(),
         message.failureReason());
+    log.info("event=report.generation.result_processed request_id={} status={}",
+        message.generationRequestId(), status);
   }
 }

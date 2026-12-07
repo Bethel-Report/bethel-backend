@@ -7,36 +7,40 @@ import com.bethelreport.backend.forms.entities.FormField;
 import com.bethelreport.backend.forms.entities.FormFieldType;
 import com.bethelreport.backend.forms.entities.FormStatus;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 
 class ReportValidationTest {
   @Test
-  void allowsPublishedFormWithoutDateBounds() {
+  void acceptsUnboundedPublishedFormAndSkipsAbsentAnswers() {
     var form = new Form();
     form.setStatus(FormStatus.PUBLISHED);
-    assertDoesNotThrow(() -> ReportValidation.requireFormOpen(form));
-  }
-
-  @Test
-  void skipsTypeValidationForAbsentAndBlankAnswers() {
-    var field = new FormField();
-    field.setType(FormFieldType.NUMBER);
-    assertAll(() -> assertDoesNotThrow(() -> ReportValidation.validateAnswerValue(field, null)),
+    var field = field(FormFieldType.NUMBER);
+    assertAll(() -> assertDoesNotThrow(() -> ReportValidation.requireFormOpen(form)),
+        () -> assertDoesNotThrow(() -> ReportValidation.validateAnswerValue(field, null)),
         () -> assertDoesNotThrow(() -> ReportValidation.validateAnswerValue(field, " ")));
   }
 
-  @ParameterizedTest
-  @CsvSource({"NUMBER, abc, valor numérico", "DATE, 2026-02-30, data válida",
-      "BOOLEAN, yes, verdadeiro ou falso", "SELECT, unavailable, opções disponíveis"})
-  void rejectsInvalidRepresentation(FormFieldType type, String value, String expectedMessage) {
+  @Test
+  void rejectsInvalidRepresentationOfEachTypedField() {
+    var invalid = Map.of(FormFieldType.NUMBER, List.of("abc", "valor numérico"), FormFieldType.DATE,
+        List.of("2026-02-30", "data válida"), FormFieldType.BOOLEAN,
+        List.of("yes", "verdadeiro ou falso"), FormFieldType.SELECT,
+        List.of("unavailable", "opções disponíveis"));
+    assertAll(invalid.entrySet().stream().map(entry -> () -> {
+      var failure = assertThrowsExactly(
+          IllegalArgumentException.class, () -> ReportValidation
+              .validateAnswerValue(field(entry.getKey()), entry.getValue().get(0)),
+          entry.getKey().name());
+      assertTrue(failure.getMessage().contains(entry.getValue().get(1)), failure.getMessage());
+    }));
+  }
+
+  private FormField field(FormFieldType type) {
     var field = new FormField();
     field.setLabel("Resposta");
     field.setType(type);
     field.setOptions(List.of("available"));
-    var failure = assertThrowsExactly(IllegalArgumentException.class,
-        () -> ReportValidation.validateAnswerValue(field, value));
-    assertTrue(failure.getMessage().contains(expectedMessage));
+    return field;
   }
 }

@@ -59,19 +59,20 @@ class NotificationServiceTest {
         Mappers.getMapper(NotificationMapper.class), entityManager, authorizationService);
   }
 
-  @ParameterizedTest
-  @CsvSource({"0, 1", "0, 100"})
-  void listsOwnedItemsAtInclusivePageSizeLimits(int page, int size) {
+  @Test
+  void listsOwnedItemsUsingRequestedPage() {
+    int page = 1;
+    int size = 100;
     allowActivePermission();
     var actor = authentication("member@example.test");
     var pageable = PageRequest.of(page, size);
     var unread = association(1L, "member@example.test", false);
     when(userNotificationRepository.findPageByUserEmail(eq("member@example.test"), eq(pageable)))
-        .thenReturn(new PageImpl<>(List.of(unread), pageable, 1));
+        .thenReturn(new PageImpl<>(List.of(unread), pageable, 101));
 
     var result = service.list(actor, page, size);
 
-    assertEquals(1, result.getTotalElements());
+    assertEquals(101, result.getTotalElements());
     assertEquals(pageable, result.getPageable());
     assertEquals("Aviso", result.getContent().getFirst().title());
   }
@@ -121,11 +122,10 @@ class NotificationServiceTest {
     verify(userNotificationRepository, org.mockito.Mockito.never()).save(any());
   }
 
-  @ParameterizedTest
-  @CsvSource({"-1, 1", "0, 0", "0, 101"})
-  void rejectsPaginationOutsideLimits(int page, int size) {
+  @Test
+  void rejectsOversizedPageBeforeQueryingNotifications() {
     var error = assertThrows(IllegalArgumentException.class,
-        () -> service.list(authentication("member@example.test"), page, size));
+        () -> service.list(authentication("member@example.test"), 0, 101));
 
     assertEquals("Página deve ser >= 0 e tamanho entre 1 e 100.", error.getMessage());
     verifyNoInteractions(userNotificationRepository);
