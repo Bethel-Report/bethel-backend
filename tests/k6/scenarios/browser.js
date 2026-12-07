@@ -36,15 +36,14 @@ export default async function () {
     await page.locator('#username').fill(username);
     await page.locator('#password').fill(password);
     await page.locator('#kc-login').click();
-    await page.waitForURL(origin + '/', { timeout: 25000 });
+    await page.waitForSelector('a[href="/notificacoes"]', { state: 'visible', timeout: 25000 });
 
     const start = Date.now();
     await page.goto(origin + '/notificacoes');
-    const panel = page.locator('section[aria-labelledby="notifications-title"]');
-    await panel.waitFor({ state: 'visible' });
-    await panel.locator('[role="status"]').waitFor({ state: 'hidden' });
-    const error = page.locator('xpath=//*[@id="notifications-title"]/following-sibling::*//*[normalize-space(.)="Não foi possível carregar as notificações."]');
-    ready = !(await error.isVisible());
+    const panel = 'section[aria-labelledby="notifications-title"]';
+    await page.waitForSelector(panel, { state: 'visible' });
+    await page.waitForSelector(panel + ' [role="status"]', { state: 'hidden' });
+    ready = !(await page.isVisible(panel + ' [role="alert"]'));
     if (ready) readyTime.add(Date.now() - start);
   } finally {
     check(ready, { 'notificações carregadas no navegador': (value) => value });
