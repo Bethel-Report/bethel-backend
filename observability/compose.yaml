@@ -53,6 +53,7 @@ services:
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-https://grafana-bethel.murlok.dev/}
       GRAFANA_AUDIT_DB_NAME: ${DATASOURCE_DB:-bethel-report_db}
       GRAFANA_AUDIT_DB_PASSWORD: ${GRAFANA_AUDIT_DB_PASSWORD:-}
     ports:
