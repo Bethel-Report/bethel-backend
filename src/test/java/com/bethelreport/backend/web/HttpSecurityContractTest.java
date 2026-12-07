@@ -102,6 +102,21 @@ class HttpSecurityContractTest {
         "PATCH | /api/reports/1/reopen | COUNCIL | 403");
   }
 
+  @Test
+  void rejectsMemberListingForms() throws Exception {
+    assertDenied("GET", "/api/forms", Persona.MEMBER, 403);
+  }
+
+  @Test
+  void rejectsMemberListingBethelAdministrators() throws Exception {
+    assertDenied("GET", "/api/bethels/10/administrators", Persona.MEMBER, 403);
+  }
+
+  @Test
+  void rejectsMemberReopeningReport() throws Exception {
+    assertDenied("PATCH", "/api/reports/1/reopen", Persona.MEMBER, 403);
+  }
+
   private void assertDeniedBeforeBusinessServices(String... rows) {
     assertAll(Arrays.stream(rows).map(row -> () -> {
       String[] cells = row.split(SEPARATOR);

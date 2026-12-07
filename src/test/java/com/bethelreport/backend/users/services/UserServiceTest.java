@@ -145,7 +145,7 @@ class UserServiceTest {
   }
 
   @Test
-  void removesNewIdentityOnRollbackAndSkipsEmailWhenPersistenceFails() {
+  void removesNewIdentityOnRollbackAfterEmailFailure() {
     CreateUserRequest request = new CreateUserRequest("new@example.com", "New User",
         LocalDate.of(1990, 1, 1), "City", "Address", false, false, false, false);
     when(keycloakUserService.provisionUser("new@example.com", "New User", null))
@@ -167,8 +167,14 @@ class UserServiceTest {
     } finally {
       TransactionSynchronizationManager.clearSynchronization();
     }
+  }
 
-    Mockito.clearInvocations(keycloakUserService);
+  @Test
+  void skipsInvitationEmailWhenPersistenceFails() {
+    CreateUserRequest request = new CreateUserRequest("new@example.com", "New User",
+        LocalDate.of(1990, 1, 1), "City", "Address", false, false, false, false);
+    when(keycloakUserService.provisionUser("new@example.com", "New User", null))
+        .thenReturn("new-identity");
     when(userRepository.saveAndFlush(any(User.class)))
         .thenThrow(new IllegalStateException("Database unavailable"));
     assertEquals("Database unavailable",
@@ -254,12 +260,10 @@ class UserServiceTest {
   }
 
   @Test
-  void updatesUserKeepingOwnEmailAndRejectingTakenEmail() {
+  void rejectsUpdatingUserWithTakenEmail() {
     User existing = buildUser(1L, "old@example.com", true);
     when(userRepository.findById(1L)).thenReturn(Optional.of(existing));
-    when(userRepository.existsByEmailIgnoreCase("new@example.com")).thenReturn(false);
     when(userRepository.existsByEmailIgnoreCase("taken@example.com")).thenReturn(true);
-    when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
     UpdateUserRequest taken = new UpdateUserRequest("taken@example.com", "Name",
         LocalDate.of(1990, 1, 1), "City", "Addr", false, false, false, false);
@@ -267,6 +271,14 @@ class UserServiceTest {
         () -> userService.updateUser(1L, taken, authentication));
     verify(userRepository, never()).save(any());
     assertEquals("old@example.com", existing.getEmail());
+  }
+
+  @Test
+  void updatesUserWithNewEmail() {
+    User existing = buildUser(1L, "old@example.com", true);
+    when(userRepository.findById(1L)).thenReturn(Optional.of(existing));
+    when(userRepository.existsByEmailIgnoreCase("new@example.com")).thenReturn(false);
+    when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
     UpdateUserRequest request = new UpdateUserRequest("new@example.com", "New Name",
         LocalDate.of(1995, 5, 5), "New City", "New Address", true, true, true, true);
@@ -274,8 +286,14 @@ class UserServiceTest {
     assertEquals("new@example.com", response.email());
     assertEquals("New Name", response.name());
     assertTrue(response.volunteer());
+  }
 
-    Mockito.clearInvocations(userRepository);
+  @Test
+  void updatesUserKeepingOwnEmail() {
+    User existing = buildUser(1L, "new@example.com", true);
+    when(userRepository.findById(1L)).thenReturn(Optional.of(existing));
+    when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
     UpdateUserRequest same = new UpdateUserRequest("new@example.com", "Updated",
         LocalDate.of(1990, 1, 1), "City", "Addr", false, false, false, false);
     assertEquals("Updated", userService.updateUser(1L, same, authentication).name());
