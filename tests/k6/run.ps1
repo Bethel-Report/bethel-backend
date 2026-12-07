@@ -6,7 +6,8 @@ param(
     [switch]$Authenticated,
     [string]$K6 = 'k6',
     [string]$ComposeProject,
-    [string[]]$Containers = @()
+    [string[]]$Containers = @(),
+    [int[]]$ProcessIds = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -48,6 +49,7 @@ $metadata = [ordered]@{
     routes = $Routes
     composeProject = $ComposeProject
     containers = $Containers
+    processIds = $ProcessIds
     os = [Environment]::OSVersion.VersionString
     logicalProcessors = [Environment]::ProcessorCount
     exitCode = $null
@@ -56,7 +58,29 @@ $metadataPath = Join-Path $run.FullName 'metadata.json'
 $metadata | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 $metadataPath
 
 $stats = $null
+$hostStats = $null
 try {
+    if ($ProcessIds.Count) {
+        $hostStats = Start-Job -ArgumentList $run.FullName,($ProcessIds -join ',') -ScriptBlock {
+            param($path, $ids)
+            $targets = [int[]]$ids.Split(',')
+            $output = Join-Path $path 'host-process-stats.ndjson'
+            while ($true) {
+                $time = [DateTime]::UtcNow.ToString('o')
+                Get-Process -Id $targets -ErrorAction SilentlyContinue | ForEach-Object {
+                    [ordered]@{
+                        time = $time
+                        pid = $_.Id
+                        name = $_.ProcessName
+                        cpuSeconds = $_.CPU
+                        workingSetBytes = $_.WorkingSet64
+                        privateMemoryBytes = $_.PrivateMemorySize64
+                    } | ConvertTo-Json -Compress
+                } | Add-Content -Encoding UTF8 $output
+                Start-Sleep -Seconds 2
+            }
+        }
+    }
     if ($Containers.Count) {
         $stats = Start-Job -ArgumentList $run.FullName,($Containers -join ',') -ScriptBlock {
             param($path, $names)
@@ -85,6 +109,7 @@ try {
     $metadata.finishedUtc = [DateTime]::UtcNow.ToString('o')
     $metadata | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 $metadataPath
     if ($stats) { Stop-Job $stats; Remove-Job $stats }
+    if ($hostStats) { Stop-Job $hostStats; Remove-Job $hostStats }
     if ($ComposeProject) {
         docker ps -a --filter "label=com.docker.compose.project=$ComposeProject" --format '{{.Names}}' |
             ForEach-Object {
