@@ -1,0 +1,73 @@
+package com.bethelreport.backend.permissions.controllers;
+
+import com.bethelreport.backend.web.ControllerSliceTest;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.bethelreport.backend.permissions.dtos.CreatePermissionRequest;
+import com.bethelreport.backend.permissions.dtos.PermissionResponse;
+import com.bethelreport.backend.permissions.entities.Permission;
+import com.bethelreport.backend.permissions.entities.Role;
+import com.bethelreport.backend.permissions.repositories.PermissionRepository;
+import com.bethelreport.backend.users.services.AdmissionService;
+import com.bethelreport.backend.permissions.services.PermissionService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.test.web.servlet.MockMvc;
+
+@ControllerSliceTest
+class PermissionControllerTest {
+
+  @Autowired
+  private MockMvc mockMvc;
+
+  @Autowired
+  private PermissionService permissionService;
+
+  @Autowired
+  private AdmissionService admissionService;
+
+  @Autowired
+  private PermissionRepository permissionRepository;
+
+  @BeforeEach
+  void setUp() {
+    when(admissionService.admittedUser(any(Jwt.class))).thenReturn(true);
+    Permission council = new Permission();
+    council.setRole(Role.CONSELHO_DE_BETHEL);
+    when(permissionRepository.findByUserEmail("council@example.com"))
+        .thenReturn(java.util.Optional.of(council));
+    Permission member = new Permission();
+    member.setRole(Role.MEMBRO_ATIVO);
+    when(permissionRepository.findByUserEmail("member@example.com"))
+        .thenReturn(java.util.Optional.of(member));
+    when(permissionRepository.findByUserEmail("unassigned@example.com"))
+        .thenReturn(java.util.Optional.empty());
+  }
+
+  @Test
+  void councilCanReachPermissionCreationEndpoint() throws Exception {
+    when(permissionService.create(any(CreatePermissionRequest.class)))
+        .thenReturn(new PermissionResponse(1L, 2L, Role.MEMBRO_ATIVO, 10L, true));
+
+    mockMvc
+        .perform(post("/api/permissions").with(jwtFor("council@example.com"))
+            .contentType(MediaType.APPLICATION_JSON).content("""
+                {"userId":2,"role":"MEMBRO_ATIVO","bethelId":10}
+                """))
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.role").value("MEMBRO_ATIVO"));
+    verify(permissionService).create(new CreatePermissionRequest(2L, Role.MEMBRO_ATIVO, 10L));
+  }
+
+  private org.springframework.test.web.servlet.request.RequestPostProcessor jwtFor(String email) {
+    return jwt().jwt(token -> token.claim("email", email));
+  }
+}

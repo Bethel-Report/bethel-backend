@@ -1,0 +1,177 @@
+package com.bethelreport.backend.bethel.controllers;
+
+import com.bethelreport.backend.web.ControllerSliceTest;
+import com.bethelreport.backend.pagination.Pagination;
+import com.bethelreport.backend.permissions.services.PermissionService;
+import com.bethelreport.backend.permissions.dtos.PermissionResponse;
+import com.bethelreport.backend.bethel.dtos.BethelResponse;
+import com.bethelreport.backend.bethel.services.BethelService;
+import com.bethelreport.backend.bethel.entities.Bethel;
+import com.bethelreport.backend.permissions.entities.Permission;
+import com.bethelreport.backend.permissions.entities.Role;
+import com.bethelreport.backend.permissions.repositories.PermissionRepository;
+import com.bethelreport.backend.users.services.AdmissionService;
+import java.time.LocalDate;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.test.web.servlet.MockMvc;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@ControllerSliceTest
+class BethelControllerTest {
+  @Autowired
+  private PermissionService permissionService;
+
+  @Autowired
+  MockMvc mvc;
+  @Autowired
+  BethelService service;
+  @Autowired
+  AdmissionService admissionService;
+  @Autowired
+  PermissionRepository permissionRepository;
+  private static final String BASE = "/api/bethels";
+
+  @BeforeEach
+  void setUpAuthorization() {
+    when(permissionRepository.findByUserEmail("gc@example.com"))
+        .thenReturn(java.util.Optional.of(permission(Role.GRANDE_CONSELHO, null)));
+    when(permissionRepository.findByUserEmail("council@example.com"))
+        .thenReturn(java.util.Optional.of(permission(Role.CONSELHO_DE_BETHEL, 10L)));
+    when(permissionRepository.findByUserEmail("member@example.com"))
+        .thenReturn(java.util.Optional.of(permission(Role.MEMBRO_ATIVO, 10L)));
+  }
+
+  @Test
+  void grandCouncilCanListAdministrators() throws Exception {
+    when(permissionService.findAdministratorsByBethelId(10L, Pagination.request(0, 20))).thenReturn(
+        new PageImpl<>(List.of(new PermissionResponse(2L, 1L, Role.CONSELHO_DE_BETHEL, 10L, true)),
+            Pagination.request(0, 20), 1));
+    mvc.perform(get(BASE + "/10/administrators").with(admittedJwt())).andExpect(status().isOk())
+        .andExpect(jsonPath("$.content[0].userId").value(1));
+  }
+
+  private Permission permission(Role role, Long bethelId) {
+    Permission permission = new Permission();
+    permission.setRole(role);
+    if (bethelId != null) {
+      Bethel bethel = new Bethel();
+      bethel.setId(bethelId);
+      permission.setBethel(bethel);
+    }
+    return permission;
+  }
+
+  private String validJson() {
+    return """
+        {"number":12,"name":"Lírios do Vale","foundationDate":"2020-05-10",
+         "city":"Alexandria","address":"Rua Principal","email":"bethel@example.com",
+         "sponsoringLodge":"Loja União"}
+        """;
+  }
+
+  private BethelResponse response(boolean active) {
+    return new BethelResponse(1L, 12, "Lírios do Vale", LocalDate.of(2020, 5, 10), "Alexandria",
+        "Rua Principal", "bethel@example.com", "Loja União", active);
+  }
+
+  private org.springframework.test.web.servlet.request.RequestPostProcessor admittedJwt() {
+    when(admissionService.admittedUser(any(Jwt.class))).thenReturn(true);
+    return jwt().jwt(token -> token.claim("email", "gc@example.com"));
+  }
+
+  private org.springframework.test.web.servlet.request.RequestPostProcessor admittedJwt(
+      String email) {
+    when(admissionService.admittedUser(any(Jwt.class))).thenReturn(true);
+    return jwt().jwt(token -> token.claim("email", email));
+  }
+
+  @Test
+  void createsBethelWith201() throws Exception {
+    when(service.create(any())).thenReturn(response(true));
+    mvc.perform(
+        post(BASE).with(admittedJwt()).contentType(MediaType.APPLICATION_JSON).content(validJson()))
+        .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(1))
+        .andExpect(jsonPath("$.number").value(12)).andExpect(jsonPath("$.active").value(true));
+    verify(service).create(any());
+  }
+
+  @Test
+  void filtersBethelsByName() throws Exception {
+    when(service.findAll("Lírios", null, Pagination.request(0, 20)))
+        .thenReturn(new PageImpl<>(List.of(response(true)), Pagination.request(0, 20), 1));
+    mvc.perform(get(BASE).param("name", "Lírios").with(admittedJwt())).andExpect(status().isOk())
+        .andExpect(jsonPath("$.content[0].name").value("Lírios do Vale"))
+        .andExpect(jsonPath("$.content[0].number").value(12));
+  }
+
+  @Test
+  void findsBethelById() throws Exception {
+    when(service.findById(1L)).thenReturn(response(true));
+    mvc.perform(get(BASE + "/1").with(admittedJwt())).andExpect(status().isOk())
+        .andExpect(jsonPath("$.id").value(1));
+  }
+
+  @Test
+  void updatesBethel() throws Exception {
+    when(service.update(eq(1L), any())).thenReturn(response(true));
+    mvc.perform(put(BASE + "/1").with(admittedJwt()).contentType(MediaType.APPLICATION_JSON)
+        .content(validJson())).andExpect(status().isOk()).andExpect(jsonPath("$.number").value(12));
+    verify(service).update(eq(1L), any());
+  }
+
+  @Test
+  void exposesDeactivationAndReactivationOverHttp() throws Exception {
+    when(service.deactivate(1L)).thenReturn(response(false));
+    when(service.activate(1L)).thenReturn(response(true));
+    mvc.perform(patch(BASE + "/1/deactivate").with(admittedJwt())).andExpect(status().isOk())
+        .andExpect(jsonPath("$.active").value(false));
+    mvc.perform(patch(BASE + "/1/activate").with(admittedJwt())).andExpect(status().isOk())
+        .andExpect(jsonPath("$.active").value(true));
+  }
+
+  @Test
+  void rejectsInvalidCreationPayloads() throws Exception {
+    assertAll(() -> assertAll("rejects missing required fields on create", () -> {
+      mvc.perform(
+          post(BASE).with(admittedJwt()).contentType(MediaType.APPLICATION_JSON).content("{}"))
+          .andExpect(status().isBadRequest());
+    }), () -> assertAll("rejects invalid number and email on create", () -> {
+      mvc.perform(
+          post(BASE).with(admittedJwt()).contentType(MediaType.APPLICATION_JSON).content(validJson()
+              .replace("\"number\":12", "\"number\":0").replace("bethel@example.com", "invalido")))
+          .andExpect(status().isBadRequest());
+    }), () -> assertAll("rejects future foundation date on create", () -> {
+      mvc.perform(post(BASE).with(admittedJwt()).contentType(MediaType.APPLICATION_JSON)
+          .content(validJson().replace("2020-05-10", "2999-01-01")))
+          .andExpect(status().isBadRequest());
+    }));
+    verifyNoInteractions(service);
+  }
+
+  @Test
+  void rejectsInvalidUpdatePayloads() throws Exception {
+    assertAll(() -> assertAll("rejects blank required field on update", () -> {
+      mvc.perform(put(BASE + "/1").with(admittedJwt()).contentType(MediaType.APPLICATION_JSON)
+          .content(validJson().replace("Lírios do Vale", "  "))).andExpect(status().isBadRequest());
+    }), () -> assertAll("rejects invalid email on update", () -> {
+      mvc.perform(put(BASE + "/1").with(admittedJwt()).contentType(MediaType.APPLICATION_JSON)
+          .content(validJson().replace("bethel@example.com", "invalido")))
+          .andExpect(status().isBadRequest());
+    }));
+    verifyNoInteractions(service);
+  }
+
+}

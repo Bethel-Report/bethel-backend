@@ -1,177 +1,93 @@
 # Bethel Report Backend
 
-Backend da aplicação Bethel Report, construído com Spring Boot 4.1.1 e Java 21.
+## Sobre
+
+API REST do Bethel Report. Centraliza as regras de negócio, o controle de acesso e a persistência dos dados usados pela interface web e pelo processamento assíncrono.
+
+- Cadastro de Bethéis, gestão de usuários, perfis de acesso e convites via Keycloak.
+- Gestão de formulários e respostas enviadas pelos membros.
+- Publicação de atividades, orientações e comunicados com anexos no MinIO.
+- Registro de receitas e despesas com resumo financeiro por Bethel.
+- Solicitação de relatórios via RabbitMQ, acompanhamento do status e download autenticado.
+- Consulta e marcação de leitura de notificações.
+
+## Tecnologias
+
+- Java 21
+- Spring Boot 4.1.1
+- PostgreSQL com Flyway
+- Keycloak
+- RabbitMQ
+- MinIO
 
 ## Pré-requisitos
 
-- **JDK 21+** (compilação e execução)
-- **Maven 3.9+** (via Maven Wrapper incluso — não requer instalação)
-- **Docker** (para testes com Testcontainers)
-- **Node.js 18+** e **Yarn** (apenas para hooks de commit — não é necessário em runtime)
+- Git
+- Docker com Compose v2.20 ou superior para execução em contêiner. Os testes com Testcontainers também usam Docker.
 
-## Configuração do ambiente
+## Guia de instalação
 
-```bash
-# Clonar o repositório
-git clone <url-do-repositorio>
-cd bethel-backend
+1. **Clone o repositório.**
 
-# Instalar hooks de commit (Husky + Commitlint)
-yarn install
-```
+   ```bash
+   git clone https://github.com/Bethel-Report/bethel-backend.git
+   cd bethel-backend
+   ```
 
-O comando `yarn install` executa automaticamente o script `prepare`, que configura o Husky para interceptar commits e validar as mensagens.
+2. **Crie o arquivo de ambiente.**
 
-## Ferramentas de qualidade de código
+   ```bash
+   cp .env-example .env
+   ```
 
-| Ferramenta | Responsabilidade | Configuração |
-|---|---|---|
-| **Spotless** + Eclipse JDT | Formatação automática (estilo Google) | `config/spotless/eclipse-formatter.xml` |
-| **Checkstyle** | Regras de estilo (Google Checks) | `config/checkstyle/suppressions.xml` |
-| **PMD** | Análise estática (más práticas, bugs) | `config/pmd/ruleset.xml` |
-| **Commitlint** | Validação de mensagens de commit | `.commitlintrc.yml` |
-| **Husky** | Hooks Git (commit-msg) | `.husky/commit-msg` |
+   Preencha `DATASOURCE_USERNAME`, `DATASOURCE_PASSWORD`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `KEYCLOAK_ADMIN`, `KEYCLOAK_ADMIN_PASSWORD` e `KEYCLOAK_ADMIN_CLIENT_SECRET`. Use as mesmas credenciais `RABBITMQ_USERNAME` e `RABBITMQ_PASSWORD` definidas no broker. Configure `BOOTSTRAP_ADMIN_ENABLED=true`, `BOOTSTRAP_ADMIN_EMAIL` e `BOOTSTRAP_ADMIN_PASSWORD` para criar o primeiro administrador do sistema. Defina `KEYCLOAK_EMAIL_FROM` com o endereço de envio usado pelo Worker. Para habilitar o login com Google, preencha `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET`.
 
-## Comandos disponíveis
+3. **Inicie o broker pelo guia de instalação.** O Compose do broker cria a rede compartilhada `net1`. [Message Broker](https://github.com/Bethel-Report/message-broker)
 
-### Formatação
+4. **Configure a URL JDBC no `.env`.** Use o nome de serviço `postgres` como host e o mesmo nome de banco definido em `DATASOURCE_DB`. Os endereços locais do Keycloak e do frontend vêm do Compose.
 
-```bash
-# Verificar formatação (falha se houver violações)
-./mvnw spotless:check
+   ```dotenv
+   DATASOURCE_URL=jdbc:postgresql://postgres:5432/bethel-report_db
+   ```
 
-# Corrigir formatação automaticamente
-./mvnw spotless:apply
-```
+5. **Instale as dependências nas imagens e inicie o ambiente.**
 
-### Análise estática
+   ```bash
+   docker compose up -d --build
+   docker compose logs -f backend
+   ```
 
-```bash
-# Verificar estilo com Checkstyle
-./mvnw checkstyle:check
+   O Compose sobe PostgreSQL, MinIO, Keycloak e os serviços de observabilidade. Também configura o realm e cria a rede `bethel-observability`, usada pelo frontend e pelo Worker.
 
-# Verificar com PMD
-./mvnw pmd:check
-```
+A API fica em `http://localhost:8080` e o Keycloak em `http://localhost:8081`. Para completar o fluxo de e-mails e relatórios, inicie também o Worker. [Worker](https://github.com/Bethel-Report/bethel-worker)
 
-### Executar todas as verificações
+## Testes
+
+Com JDK 21 e Docker em execução para o Testcontainers, rode na raiz do repositório.
 
 ```bash
-# Compila, testa, e executa Spotless + Checkstyle + PMD
-./mvnw verify
-```
-
-### Testes
-
-```bash
-# Executar testes (requer Docker para Testcontainers)
 ./mvnw test
 ```
 
-## Conventional Commits
+No Windows, use `mvnw.cmd` no lugar de `mvnw`.
 
-As mensagens de commit seguem o padrão [Conventional Commits](https://www.conventionalcommits.org/), validado automaticamente pelo Husky + Commitlint a cada `git commit`.
+### Testes de mutação
 
-### Formato
-
-```
-tipo(escopo opcional): descrição
-```
-
-### Tipos permitidos
-
-| Tipo | Descrição |
-|---|---|
-| `feat` | Nova funcionalidade |
-| `fix` | Correção de bug |
-| `docs` | Documentação |
-| `style` | Estilo (sem mudança de comportamento) |
-| `refactor` | Refatoração |
-| `perf` | Melhoria de desempenho |
-| `test` | Testes |
-| `build` | Sistema de build ou dependências |
-| `ci` | Integração contínua |
-| `chore` | Tarefas de manutenção |
-| `revert` | Reversão de alterações |
-
-### Exemplos
-
-Mensagens **válidas**:
-
-```
-feat: add user authentication
-feat(auth): implement JWT authentication
-fix: handle null pointer exception
-refactor(user): extract user service
-test: add unit tests for user service
-docs: update API documentation
-```
-
-Mensagens **inválidas**:
-
-```
-added authentication        # falta tipo
-Fixed a bug                 # falta tipo e formato
-update code                 # falta tipo
-feat add authentication     # falta dois-pontos após o tipo
-```
-
-## Resolução de erros comuns
-
-### Spotless: código fora do padrão
+Com os mesmos pré-requisitos, execute o perfil de mutação do PIT.
 
 ```bash
-# Corrigir automaticamente
-./mvnw spotless:apply
+./mvnw -Pmutation test-compile org.pitest:pitest-maven:mutationCoverage
 ```
 
-### Checkstyle: violação de estilo
+O relatório fica em `target/pit-reports/index.html`.
 
-Verifique a mensagem de erro no console — ela indica o arquivo, a linha e a regra violada. Consulte a [documentação do Google Java Style](https://google.github.io/styleguide/javaguide.html) para entender a regra.
+### Testes de carga
 
-Para suprimir uma verificação específica em um arquivo, adicione uma entrada em `config/checkstyle/suppressions.xml`:
+Com k6 e PowerShell instalados, inicie o backend local via Docker e faça login no frontend com um usuário ativo. Copie o token Bearer de uma requisição autenticada no painel Rede do navegador. Na raiz do backend, informe o token sem o prefixo `Bearer` e rode o cenário de leitura do próprio perfil.
 
-```xml
-<suppress checks="NomeDoCheck" files="Caminho/do/Arquivo\.java"/>
+```powershell
+$env:BETHEL_JWT = Read-Host 'Token de acesso'
+./tests/k6/run.ps1 -Profile load -BaseUrl http://localhost:8080 -Authenticated -Routes '/api/users/me'
 ```
 
-### PMD: violação de análise estática
-
-A mensagem indica a regra, o arquivo e a linha. Para excluir uma regra globalmente, adicione-a ao `config/pmd/ruleset.xml`:
-
-```xml
-<exclude name="NomeDaRegra"/>
-```
-
-### Commitlint: mensagem de commit rejeitada
-
-Corrija a mensagem seguindo o formato `tipo(escopo): descrição`. Use `git commit --amend` para editar a última mensagem.
-
-## Personalização de regras
-
-### Spotless
-
-Edite `config/spotless/eclipse-formatter.xml` para ajustar a formatação (indentação, largura de linha, posição de chaves, etc).
-
-### Checkstyle
-
-- Regras base: `google_checks.xml` (embutido no Checkstyle)
-- Supressões: `config/checkstyle/suppressions.xml`
-- Para usar um arquivo de regras completamente customizado, altere `<configLocation>` no `pom.xml`
-
-### PMD
-
-Edite `config/pmd/ruleset.xml` para incluir ou excluir regras. Consulte a [documentação do PMD](https://docs.pmd-code.org/latest/) para a lista completa de regras.
-
-### Commitlint
-
-Edite `.commitlintrc.yml` para adicionar ou modificar tipos permitidos e regras de validação.
-
-## CI/CD
-
-O projeto inclui um workflow do GitHub Actions (`.github/workflows/ci.yml`) que executa automaticamente em pushes e pull requests para `main`:
-
-1. Configura JDK 21 e Node.js 22
-2. Instala dependências do Commitlint
-3. Valida a mensagem do último commit
-4. Executa `./mvnw verify` (compilação + testes + Spotless + Checkstyle + PMD)
+O script grava o resumo e as métricas em `tests/k6/results/`.

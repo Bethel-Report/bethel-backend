@@ -35,3 +35,9 @@ build/
 .env
 
 node_modules/
+
+*dev/
+
+infra/
+
+/keycloak/export/*
