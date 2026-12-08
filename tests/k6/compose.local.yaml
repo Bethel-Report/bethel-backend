@@ -1,0 +1,13 @@
+services:
+  backend:
+    container_name: bethel-k6-backend
+  postgres:
+    container_name: bethel-k6-postgres
+  keycloak:
+    container_name: bethel-k6-keycloak
+  rabbitmq:
+    image: rabbitmq@sha256:485319d42170eab53d8a030e1cc49d95e41f5d325479fa504736db8091981eb7
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    networks: [net1]
